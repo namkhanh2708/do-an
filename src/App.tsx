@@ -293,7 +293,11 @@ export default function App() {
     await refresh(true);
   }
 
-  async function changeMonitorAssignments(userId: string, assignedMonitorIds: string[]) {
+  async function changeMonitorAssignments(
+    userId: string,
+    assignedMonitorIds: string[],
+    assignedLogAgentIds?: string[],
+  ) {
     const assigned = new Set(assignedMonitorIds);
     const updates = monitors.filter((monitor) => {
       const ownerId = monitor.ownerId ?? '';
@@ -302,14 +306,30 @@ export default function App() {
     });
 
     try {
-      await Promise.all(updates.map((monitor) => api.updateMonitor(monitor.id, {
+      const currentAgents = assignedLogAgentIds === undefined ? [] : await api.agents();
+      const monitorUpdates = updates.map((monitor) => api.updateMonitor(monitor.id, {
         name: monitor.name,
         url: monitor.url,
         enabled: monitor.enabled,
         intervalSeconds: monitor.intervalSeconds,
         slowThresholdMs: monitor.slowThresholdMs,
         ownerId: assigned.has(monitor.id) ? userId : '',
-      })));
+      }));
+      const logAgentUpdates = assignedLogAgentIds === undefined
+        ? []
+        : currentAgents
+          .filter((agent) => (
+            (assignedLogAgentIds.includes(agent.id) && agent.ownerId !== userId) ||
+            (!assignedLogAgentIds.includes(agent.id) && agent.ownerId === userId)
+          ))
+          .map((agent) => api.updateAgent(agent.id, {
+            name: agent.name,
+            agentId: agent.agentId,
+            ipAddress: agent.ipAddress || '',
+            intervalSeconds: agent.intervalSeconds,
+            ownerId: assignedLogAgentIds.includes(agent.id) ? userId : '',
+          }));
+      await Promise.all([...monitorUpdates, ...logAgentUpdates]);
     } catch (error) {
       setMonitors(await api.monitors());
       throw error;
@@ -379,10 +399,8 @@ export default function App() {
     { id: 'incidents', label: 'Lịch sử sự cố', icon: AlertTriangle },
     { id: 'reports', label: 'Báo cáo', icon: BarChart3 },
   ];
-  if (currentUser?.role === 'admin') {
-    navigation.push({ id: 'logs', label: 'Nhật ký Log', icon: ScrollText });
-    navigation.push({ id: 'users', label: 'Quản lý tài khoản', icon: Users });
-  }
+  navigation.push({ id: 'logs', label: 'Nhật ký Log', icon: ScrollText });
+  if (currentUser?.role === 'admin') navigation.push({ id: 'users', label: 'Quản lý tài khoản', icon: Users });
   const enabledMonitorIds = new Set(monitors.filter((monitor) => monitor.enabled).map((monitor) => monitor.id));
   const activeIncidents = incidents.filter((incident) =>
     incident.status === 'OPEN' && enabledMonitorIds.has(incident.monitorId)).length;

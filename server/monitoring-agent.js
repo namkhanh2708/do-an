@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { isAllowedLocalIPv4 } from './monitor-url-policy.js';
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 const isPercent = (value) => isFiniteNumber(value) && value >= 0 && value <= 100;
@@ -18,12 +19,24 @@ export function validateAgentUpdate(body) {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
   const intervalSeconds = body.intervalSeconds;
+  const changes = { name, agentId, intervalSeconds };
   if (!name || name.length > 80 || !agentId || agentId.length > 128 ||
     !/^[a-zA-Z0-9._-]+$/.test(agentId) ||
     !Number.isInteger(intervalSeconds) || intervalSeconds < 15 || intervalSeconds > 300) {
     throw new Error('Tên máy, Agent ID hoặc chu kỳ gửi chỉ số không hợp lệ.');
   }
-  return { name, agentId, intervalSeconds };
+  if (body.ipAddress !== undefined) {
+    const ipAddress = typeof body.ipAddress === 'string' ? body.ipAddress.trim() : null;
+    if (ipAddress === null || (ipAddress && !isAllowedLocalIPv4(ipAddress))) {
+      throw new Error('IP LAN không hợp lệ.');
+    }
+    changes.ipAddress = ipAddress;
+  }
+  if (body.ownerId !== undefined) {
+    if (typeof body.ownerId !== 'string') throw new Error('Tài khoản được gán không hợp lệ.');
+    changes.ownerId = body.ownerId;
+  }
+  return changes;
 }
 
 function validateByteUsage(value, label) {

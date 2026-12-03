@@ -53,18 +53,19 @@ Vite và Express lắng nghe trên các giao diện mạng của máy chạy ứ
 ## Chức năng
 
 - **Dashboard:** tổng số lượt kiểm tra, uptime theo khoảng thời gian, thời gian phản hồi trung bình, số sự cố, thời gian khôi phục trung bình, danh sách sự cố cuộn theo khoảng thời gian đang chọn và trạng thái UP/SLOW/DOWN. Mỗi lượt kiểm tra ghi nhận DOWN tạo một bản ghi và email riêng, kể cả khi website vẫn đang DOWN; khi website phục hồi, tất cả bản ghi DOWN đang mở được đánh dấu đã khôi phục. Chọn một mục để mở đúng bản ghi lịch sử; danh sách tự làm mới mỗi 30 giây.
-- **Ngôn ngữ giao diện:** dùng nút EN/VN trên thanh trên cùng để đổi giữa tiếng Anh và tiếng Việt; lựa chọn được lưu trên trình duyệt. Phân tích sự cố được dịch sang tiếng Anh theo yêu cầu bằng Groq khi hiển thị; bản dịch được lưu tạm trong phiên để chuyển đổi qua lại mà không gọi AI lại.
+- **Ngôn ngữ giao diện:** dùng nút EN/VN trên thanh trên cùng để đổi giữa tiếng Anh và tiếng Việt; lựa chọn được lưu trên trình duyệt. Hướng dẫn sự cố dùng các mẫu song ngữ có sẵn và được dịch cục bộ.
 - **Quản lý website:** thêm, sửa, xóa URL; bật/tắt giám sát; tìm kiếm; kiểm tra thủ công; xem lịch sử từng lượt kiểm tra. Xóa website sẽ xóa cả lịch sử kiểm tra và sự cố liên quan.
 - **Tự động giám sát:** kiểm tra HTTP định kỳ mỗi 1, 5 hoặc 15 phút; ghi nhận mã HTTP, độ trễ và thời điểm; phân loại DOWN khi lỗi kết nối hoặc HTTP 4xx/5xx, SLOW khi vượt ngưỡng cấu hình, các phản hồi khác là UP.
 - **Monitoring Agent tùy chọn:** cài Agent trên máy chủ website để gửi RAM, CPU, Disk và heartbeat về backend qua HTTPS. Agent OFFLINE là trạng thái kết nối của Agent, không thay thế trạng thái UP/DOWN của website. RPS, số request đồng thời, tỷ lệ HTTP 4xx/5xx, thời gian phản hồi trung bình và P95 chỉ có khi tích hợp nguồn Traffic (hiện có middleware cho Express).
+- **Tích hợp giám sát nội bộ:** Backend và API cho Agent, Analysis Server, tài nguyên, Log/phân tích và sự cố hệ thống vẫn được giữ; trang quản trị “Giám sát hệ thống” riêng đã được gỡ để tránh trùng lặp. Admin xem và quản lý toàn bộ tại “Nhật ký Log”; User chỉ xem ERROR/CRITICAL của website được gán và Log từ Agent/máy local được gán nếu IP LAN nằm trong allowlist.
 - **Lịch sử sự cố:** lưu một bản ghi mỗi lượt kiểm tra DOWN và cập nhật trạng thái/thời điểm phục hồi cùng thời gian gián đoạn. Khi website phục hồi, các bản ghi DOWN đang mở trong đợt đó đều được đánh dấu đã khôi phục. Khi đổi tên website, tên mới cũng được cập nhật cho toàn bộ lịch sử sự cố cũ.
-- **Phân tích sự cố:** giữ dấu hiệu thực đo từ HTTP status, lỗi, độ trễ và lịch sử; chỉ dùng Groq AI để đề xuất nguyên nhân và hướng xử lý cho mỗi lượt DOWN và mỗi 3 lượt SLOW liên tiếp. AI được thử tối đa 3 lần; nếu không phân tích được, cảnh báo vẫn gửi dấu hiệu thực đo nhưng không thay bằng chẩn đoán theo quy tắc.
+- **Hướng dẫn sự cố:** hệ thống tạo dấu hiệu, nguyên nhân có thể và hướng xử lý từ các quy tắc cục bộ dựa trên HTTP status, lỗi, độ trễ và lịch sử. Có mẫu riêng cho các mã phổ biến như 404, 501, 5xx, timeout và giới hạn tần suất; mã chưa có mẫu riêng dùng hướng dẫn chung. Không gửi dữ liệu kiểm tra tới dịch vụ AI bên ngoài.
 - **Thông báo email:** chỉ gửi email cho website đang bật giám sát, gồm email ở mỗi lượt kiểm tra ghi nhận DOWN (kể cả sự cố đang mở), cảnh báo SLOW theo ngưỡng và email phục hồi; người nhận là tất cả Admin có Gmail cùng User đang được gán cho website. Website tạm dừng sẽ không gửi email và sự cố đang mở của website tạm dừng sẽ không được kiểm tra lại khi backend khởi động. Khi gán User vào website đang DOWN và còn bật giám sát, User đó cũng được gửi thông tin sự cố hiện tại. Admin quản lý tên đăng nhập, mật khẩu và Gmail trong trang tài khoản; không cần nhập email thủ công trên từng website. `ALERT_EMAIL` vẫn có thể dùng làm địa chỉ nhận thêm tùy chọn.
 - **Báo cáo:** lọc theo website và 24 giờ/7 ngày/30 ngày, thống kê từng website và xuất CSV.
-- **Phân quyền:** API dùng access JWT RS256 dạng Bearer; refresh token được băm và xoay vòng trong MongoDB, đồng thời gửi bằng cookie HttpOnly cho trình duyệt. Admin quản lý tài khoản, thay đổi role, khóa/mở khóa và xóa tài khoản. Chỉ Admin được cấu hình website hoặc kiểm tra thủ công. Admin gán mỗi website cho một User; User chỉ xem website được gán, cùng dữ liệu lịch sử và báo cáo của website đó.
+- **Phân quyền:** API dùng access JWT RS256 dạng Bearer; refresh token được băm và xoay vòng trong MongoDB, đồng thời gửi bằng cookie HttpOnly cho trình duyệt. Admin quản lý tài khoản, thay đổi role, khóa/mở khóa và xóa tài khoản. Chỉ Admin được cấu hình website hoặc kiểm tra thủ công. Trong cùng popup gán quyền, Admin có thể gán website, máy local và Agent Log; User xem website/báo cáo được gán và Log ERROR/CRITICAL của Agent/máy local được gán nếu IP LAN thuộc allowlist.
 - **Tài khoản:** mật khẩu mới được băm bằng bcrypt; hash scrypt cũ được nâng cấp sang bcrypt sau lần đăng nhập thành công. Access token hết hạn mặc định sau 1 giờ; refresh token sau 30 ngày. Đăng xuất thu hồi access token hiện tại và refresh-token family. Cần cấu hình MongoDB và RSA key pair để sử dụng.
 - **URL giám sát:** hỗ trợ HTTP/HTTPS công khai, localhost, IP IPv4 riêng (10/8, 172.16/12, 192.168/16) và IP Tailscale (100.64/10); kiểm tra URL chuyển hướng để tránh chuyển từ website công khai vào mạng riêng. Link local được truy cập từ máy chạy backend; chỉ thêm thiết bị/dịch vụ mà bạn có quyền giám sát.
-- **Tự làm mới:** dashboard tải lại dữ liệu định kỳ mỗi 30 giây; API health báo trạng thái MongoDB, SMTP và cấu hình AI.
+- **Tự làm mới:** dashboard tải lại dữ liệu định kỳ mỗi 30 giây; API health báo trạng thái MongoDB và SMTP.
 
 ### Công thức tính thời gian phản hồi và uptime
 
@@ -138,8 +139,11 @@ Bảng dưới đây dẫn tới các tệp chính theo từng chức năng đ�
 | `SMTP_USER`, `SMTP_PASS` | Tài khoản SMTP, nếu máy chủ yêu cầu xác thực. |
 | `SMTP_FROM` | Địa chỉ người gửi; mặc định dùng `SMTP_USER`. |
 | `ALERT_EMAIL` | Địa chỉ nhận thêm mọi cảnh báo (tùy chọn); nhiều email phân tách bằng dấu phẩy. |
-| `GROQ_API_KEY` | API key Groq để bật phân tích nguyên nhân và hướng xử lý bằng AI (tùy chọn). |
-| `GROQ_MODEL` | Model Groq; mặc định `openai/gpt-oss-20b`. |
+| `MONITOR_LOCAL_IP_ALLOWLIST` | Danh sách CIDR IPv4 riêng được phép kiểm tra từ backend, phân tách bằng dấu phẩy. |
+| `RESOURCE_METRICS_INTERVAL_SECONDS` | Chu kỳ đánh giá ngưỡng CPU/RAM/Disk, mặc định `180` giây (30–900). |
+| `RESOURCE_CPU_THRESHOLD_PERCENT`, `RESOURCE_RAM_THRESHOLD_PERCENT`, `RESOURCE_DISK_THRESHOLD_PERCENT` | Ngưỡng cảnh báo tài nguyên, mặc định `95`, `90`, `95` (1–100%). |
+| `ANALYSIS_SERVER_HEARTBEAT_TIMEOUT_SECONDS` | Timeout heartbeat Analysis Server, mặc định `90` giây (30–3600). |
+| `API_JSON_BODY_LIMIT` | Giới hạn body JSON Express, mặc định `1mb`; mỗi entity Analysis payload tối đa 256 KB. |
 
 ### Kết nối MongoDB
 
@@ -159,7 +163,7 @@ Với MongoDB Atlas, tạo database user riêng cho ứng dụng, chỉ cho phé
 
 Khởi động lại backend rồi gọi `GET /api/health`; trường `storage` cần là `mongodb`. Nếu là `memory`, kiểm tra `MONGODB_URI`, trạng thái MongoDB và log `[storage]` của backend. Ở chế độ RAM, dữ liệu mất khi backend khởi động lại và các luồng đăng nhập, refresh token cùng Agent credentials không hoạt động.
 
-AI chỉ hỗ trợ phân tích, không thay thế email cảnh báo. Backend gửi tên website, hostname, trạng thái, mã HTTP, lỗi, độ trễ và thời điểm kiểm tra tới Groq; không gửi URL đầy đủ hoặc query string. Mục “Phân tích AI” trong thanh bên chỉ cho biết API key đã được cấu hình, không xác nhận key/model hợp lệ. Nếu AI lỗi, xem log backend có tiền tố `[ai-diagnosis]`; cảnh báo vẫn được gửi kèm dấu hiệu thực đo và trạng thái AI chưa phân tích được, không dùng chẩn đoán theo quy tắc.
+Hướng dẫn sự cố được tạo bằng quy tắc và mẫu tích hợp trong ứng dụng; việc tạo hướng dẫn và chuyển đổi tiếng Anh không gọi dịch vụ AI bên ngoài. Chức năng hướng dẫn này độc lập với việc gửi email cảnh báo.
 
 ### Gửi cảnh báo đến Gmail
 
@@ -190,7 +194,12 @@ Trong bản `.env.example` hiện tại, các biến SMTP còn trống nên emai
 - `PATCH /api/monitors/:id`, `DELETE /api/monitors/:id`
 - `POST /api/monitors/:id/check`, `GET /api/monitors/:id/checks?range=7d`
 - `POST /api/agents`, `GET /api/agents`, `GET /api/agents/:id/metrics?range=1d`, `DELETE /api/agents/:id` (Admin)
+- `GET/POST /api/monitoring-targets`, `PATCH /api/monitoring-targets/:id` (Admin quản lý nhiều loại đối tượng)
+- `GET/POST /api/analysis-servers`, `PATCH/DELETE /api/analysis-servers/:id`, `POST /api/analysis-servers/:id/credentials/rotate` (Admin)
+- `POST /api/analysis-server/auth`, `POST /api/analysis-server/heartbeat`, `POST /api/analysis-server/ingest` (Analysis Server)
+- `GET /api/log-analysis`, `/api/log-correlations`, `/api/log-anomalies`, `/api/root-causes`, `/api/dashboard/system-summary` (Admin); `GET /api/system-incidents` (Admin xem tất cả, User chỉ xem ERROR/CRITICAL của website được gán), `PATCH /api/system-incidents/:id` (Admin)
 - `POST /api/agent/auth` (đổi Monitoring/Log Agent credential lấy access JWT)
+- `GET /api/agent/targets`, `POST /api/agent/http-checks` (Monitoring Agent kiểm tra website nội bộ đã gán)
 - `POST /api/monitoring/heartbeat`, `POST /api/logs/ingest` (JWT riêng theo loại Agent)
 - `POST /api/agent/metrics` (tương thích; Monitoring Agent JWT)
 - `GET /api/incidents?range=7d`, `GET /api/reports?range=7d&monitorId=...`
@@ -198,3 +207,5 @@ Trong bản `.env.example` hiện tại, các biến SMTP còn trống nên emai
 Ngoại trừ `GET /api/health` và các API đăng nhập/đăng ký/đặt lại mật khẩu, API dữ liệu yêu cầu phiên đăng nhập. API quản lý website và kiểm tra thủ công yêu cầu Admin; dữ liệu đọc của User được lọc ở backend theo website đã gán. `range` hỗ trợ `1d`, `7d`, `30d`. Đây là đồ án giám sát và cảnh báo; hệ thống không tự động sửa website được theo dõi.
 
 Xem [README2.md](./README2.md) để biết cách cấp token và cài Monitoring Agent trên máy chủ website, bao gồm cách nối Traffic cho ứng dụng Express.
+
+Hướng dẫn triển khai Agent trên Ubuntu VM 1 và giao thức tích hợp Analysis Server trên Ubuntu VM 2: [VM 1](./docs/ubuntu-vm1-agent.md), [VM 2](./docs/ubuntu-vm2-analysis-server.md). Mã nguồn Analysis Server của VM 2 không nằm trong repository này; tài liệu VM 2 mô tả contract backend, chưa xác nhận tích hợp thực tế trên VM.

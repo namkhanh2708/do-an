@@ -9,15 +9,17 @@ Hướng dẫn cài đặt, chạy dự án và cấu hình dịch vụ nằm tr
 - **Giao diện:** React + TypeScript. `src/main.tsx` tạo React root; `src/App.tsx` quản lý phiên đăng nhập, tải dữ liệu và điều phối các trang.
 - **API phía trình duyệt:** các hàm gọi API được nhóm theo chức năng trong `src/api/`; kiểu dữ liệu dùng chung nằm trong `src/types/`.
 - **API Base URL và proxy:** `src/api/client.ts` ghép endpoint với `VITE_API_BASE_URL` (mặc định `/api`); Vite chuyển tiếp đường dẫn `/api` qua `API_PROXY_TARGET`, không để frontend phụ thuộc vào hostname backend.
-- **Máy chủ:** Express chạy bằng Node.js trong `server/index.js`; MongoDB là nơi lưu dữ liệu nếu cấu hình `MONGODB_URI`, nếu không ứng dụng dùng bộ nhớ RAM.
+- **Máy chủ:** `server/index.js` khởi tạo Express và kết nối các module backend; MongoDB là nơi lưu dữ liệu nếu cấu hình `MONGODB_URI`, nếu không ứng dụng dùng bộ nhớ RAM.
+- **Các lớp API giám sát:** `server/routes/monitor-routes.js` ánh xạ URL và middleware quyền; `server/controllers/monitor-controller.js` xử lý HTTP; `server/services/monitor-service.js` điều phối nghiệp vụ và báo cáo; `server/models/index.js` khai báo các model Mongoose.
 - **Kiểm tra website:** máy chủ lên lịch mỗi phút bằng `node-cron`, sau đó chỉ kiểm tra website đã đến hạn. Quy tắc phân quyền, chẩn đoán, URL và email được tách thành các module riêng trong `server/`.
 - **Monitoring Agent:** chương trình Node.js riêng trong `agent/` thu thập chỉ số máy chủ qua `systeminformation`, gửi HTTPS tới API trung tâm; middleware Express tùy chọn lấy số liệu Traffic từ chính ứng dụng.
+- **API giám sát hệ thống:** Backend vẫn cung cấp API cho monitoring targets, Agents, Analysis Servers, tài nguyên, Log/phân tích và system incidents; trang quản trị “Giám sát hệ thống” riêng đã được gỡ khỏi giao diện. Các API ingestion/heartbeat Analysis Server được định nghĩa trong `server/index.js`; hash và validation batch nằm ở `server/analysis-ingestion.js`.
 
 Luồng dữ liệu thường gặp:
 
 1. Trang hoặc component gọi hàm phù hợp trong `src/api/`.
 2. `src/api/client.ts` gửi access JWT dạng Bearer, tự dùng HttpOnly refresh cookie để xin access JWT mới khi cần, đọc JSON và chuyển lỗi HTTP thành `ApiError`.
-3. Route tương ứng trong `server/index.js` xác thực quyền, đọc hoặc cập nhật dữ liệu, rồi trả JSON.
+3. Route gọi controller tương ứng; controller dùng service để xử lý nghiệp vụ và trả JSON.
 4. React cập nhật state và render lại giao diện.
 
 ## Kẻ bảng: dùng HTML table và dữ liệu React
@@ -63,11 +65,12 @@ Các màn hình bọc bảng trong phần tử có class `table-scroll` hoặc `
 | Website giám sát | `monitors` | `src/views/MonitorsPage.tsx` → `MonitorTable` trong `src/components/monitor-management.tsx` | Danh sách website, tìm kiếm, trạng thái và thao tác quản lý; dialog thêm/sửa và lịch sử cũng ở `monitor-management.tsx`. |
 | Lịch sử sự cố | `incidents` | `src/views/IncidentsPage.tsx` | Danh sách sự cố, lọc theo trạng thái/website và xem bản ghi được chọn từ biểu đồ. |
 | Báo cáo | `reports` | `src/views/ReportsPage.tsx` | Chỉ số tổng hợp, biểu đồ phản hồi, bảng theo website và nút xuất CSV. |
-| Quản lý tài khoản | `users` | `src/views/UsersPage.tsx` | Tạo/sửa tài khoản, Gmail, role, khóa/mở khóa, xóa và gán website. Chỉ Admin thấy mục này. |
+| Quản lý tài khoản | `users` | `src/views/UsersPage.tsx` | Tạo/sửa tài khoản, Gmail, role, khóa/mở khóa, xóa và gán quyền qua hai thẻ Website / Log local. Thẻ Log local chỉ liệt kê máy thuộc allowlist; popup hỗ trợ tìm theo tên, URL, IP, hostname hoặc Agent ID. Chỉ Admin thấy mục này. |
 | Đăng nhập / đăng ký / quên mật khẩu | Không thuộc menu; hiển thị khi chưa có phiên đăng nhập | `src/components/AuthScreen.tsx` và `src/components/ForgotPasswordForm.tsx` | `src/App.tsx` hiển thị `AuthScreen` khi `currentUser` chưa có; biểu mẫu gọi API trong `src/api/auth.ts`. |
 | Đăng xuất | Nút trong thanh bên của ứng dụng | `src/components/AppShell.tsx` → `handleLogout` trong `src/App.tsx` | Nút Đăng xuất gọi callback; callback gửi `POST /api/auth/logout`, xóa dữ liệu phiên khỏi state và quay về màn hình đăng nhập. |
 
 - Trạng thái trang hiện tại được khai báo kiểu `Page` trong `src/types/app.ts`; danh sách menu được tạo trong `src/App.tsx`. Trang tài khoản chỉ được thêm vào menu khi `currentUser.role === 'admin'`, còn `UsersPage` cũng kiểm tra quyền trước khi hiển thị nội dung.
+- Giao diện không còn trang quản trị riêng cho API giám sát hệ thống; các endpoint backend vẫn được giữ để phục vụ tích hợp hiện có.
 - Component con nhận dữ liệu và callback qua props; ví dụ `MonitorsPage` chuyển danh sách và các thao tác xuống `MonitorTable`.
 - State giao diện dùng `useState`; tác vụ phụ thuộc dữ liệu hoặc vòng đời dùng `useEffect`. Ví dụ `HistoryDialog` tải lịch sử khi website hoặc khoảng thời gian thay đổi trong `src/components/monitor-management.tsx`.
 - `src/App.tsx` là nơi điều phối dữ liệu cấp ứng dụng. Hàm `refresh` tải các nhóm dữ liệu đồng thời bằng `Promise.all`; dashboard tự làm mới mỗi 30 giây.
@@ -77,20 +80,20 @@ Các màn hình bọc bảng trong phần tử có class `table-scroll` hoặc `
 
 - `src/api/monitors.ts`, `src/api/reports.ts`, `src/api/incidents.ts`, `src/api/auth.ts` và `src/api/health.ts` đóng gói endpoint theo nhóm chức năng.
 - `src/api/client.ts` là lớp gọi HTTP dùng chung. Access token chỉ được giữ trong bộ nhớ của tab; refresh token nằm trong cookie HttpOnly và được xoay vòng qua MongoDB. Response lỗi được ném thành `ApiError` thay vì trả dữ liệu thành công giả.
-- Route Express được khai báo trong `server/index.js`. Ví dụ API website gồm `GET/POST /api/monitors`, `PATCH/DELETE /api/monitors/:id` và `POST /api/monitors/:id/check`.
+- Route Express cho website, sự cố và báo cáo nằm trong `server/routes/monitor-routes.js`; controller và nghiệp vụ tương ứng nằm trong `server/controllers/monitor-controller.js` và `server/services/monitor-service.js`. Các API khác vẫn được khai báo trong `server/index.js`.
 - Agent credential riêng được đổi thành JWT ngắn hạn qua `/api/agent/auth`; `agent_type` và audience tách biệt Monitoring với Log. Admin tạo/quản lý Agent và đọc lịch sử qua `/api/agents`.
-- Kiểm tra quyền được tách trong `server/authorization.js`; các module liên quan khác gồm `server/auth.js`, `server/diagnosis.js`, `server/ai-diagnosis.js` và `server/email-delivery.js`.
-- Schema MongoDB cho website, lượt kiểm tra và sự cố được khai báo bằng Mongoose trong `server/index.js`.
+- Kiểm tra quyền được tách trong `server/authorization.js`; các module liên quan khác gồm `server/auth.js`, `server/diagnosis.js` và `server/email-delivery.js`.
+- Schema MongoDB được khai báo bằng Mongoose trong `server/models/index.js`; dịch vụ hiện hỗ trợ cả MongoDB và bộ nhớ RAM.
 
 ### Danh mục API hiện có
 
-Danh sách dưới đây được đối chiếu với route trong `server/index.js` và `server/auth.js`. Tất cả endpoint có tiền tố `/api`; body JSON được giới hạn tối đa 20 KB. Frontend gọi các đường dẫn tương đối qua API client và Vite Proxy.
+Danh sách dưới đây được đối chiếu với route trong `server/routes/`, `server/index.js` và `server/auth.js`. Tất cả endpoint có tiền tố `/api`; body JSON mặc định giới hạn `1mb` (`API_JSON_BODY_LIMIT`), còn từng Analysis entity payload tối đa 256 KB. Frontend gọi các đường dẫn tương đối qua API client và Vite Proxy.
 
 #### Health
 
 | Method | Endpoint | Quyền | Mục đích |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | Công khai | Trạng thái API, chế độ lưu trữ, SMTP và cấu hình AI. |
+| `GET` | `/api/health` | Công khai | Trạng thái API, chế độ lưu trữ và SMTP. |
 
 #### Authentication và tài khoản
 
@@ -129,9 +132,11 @@ Không có `GET /api/monitors/:id` riêng; thông tin website được lấy t�
 | `POST` | `/api/agent/auth` | Agent credential riêng | `{ agent_id, token, agent_type }`, `agent_type`: `monitoring-agent` hoặc `log-agent`; trả access JWT ngắn hạn với audience/type tương ứng. |
 | `POST` | `/api/monitoring/heartbeat` | Monitoring Agent JWT | `{ agentId, metrics }`; xác minh agent type/ID/version rồi lưu metrics và heartbeat; trả `202`. |
 | `POST` | `/api/logs/ingest` | Log Agent JWT | `{ event }` hoặc `{ events: [...] }`; tối đa 100 events trong một request. |
+| `GET` | `/api/logs/targets` | Đã đăng nhập | Trả máy local/Agent Log khả dụng; User chỉ nhận target đã gán và thuộc `MONITOR_LOCAL_IP_ALLOWLIST`, Admin nhận đầy đủ để quản lý/gán quyền. |
+| `GET` | `/api/logs?targetId=...` hoặc `?agentId=...` | Admin; User | Admin lọc Log tùy ý. User chỉ đọc Log của target/Agent được gán, có IP thuộc allowlist và mức `ERROR`/`CRITICAL`. |
 | `POST` | `/api/agent/metrics` | Monitoring Agent JWT | Alias tương thích cho endpoint metrics/heartbeat cũ. |
 | `GET` | `/api/agents` | Admin | Liệt kê Agent và trạng thái `ONLINE`/`OFFLINE`. |
-| `POST` | `/api/agents` | Admin JWT | Tạo Agent với `{ name, agentId, intervalSeconds?, monitorId? }`; trả `credentials.monitoring_token` và `credentials.log_token` đúng một lần. |
+| `POST` | `/api/agents` | Admin JWT | Tạo Agent với `{ name, agentId, ipAddress, intervalSeconds?, monitorId? }`; `ipAddress` là IPv4 LAN riêng để kiểm tra allowlist và có thể bỏ qua cho client cũ; trả `credentials.monitoring_token` và `credentials.log_token` đúng một lần. |
 | `PATCH` | `/api/agents/:id` | Admin JWT | Sửa `{ name, agentId, intervalSeconds }`; Agent ID phải duy nhất. Đổi ID cần cập nhật `agent_id` trong cấu hình Agent trên VM; đổi chu kỳ cần cập nhật `MONITORING_INTERVAL_SECONDS`. |
 | `PATCH` | `/api/agents/:id/log-monitoring` | Admin JWT | Bật/tắt nhận Log cho Agent với `{ enabled: boolean }`; Log đang chờ được giữ cục bộ và gửi khi bật lại. |
 | `POST` | `/api/agents/:id/credentials/rotate` | Admin JWT | Thu hồi credential/token hiện tại và cấp hai credential mới, trả một lần. |
@@ -140,11 +145,29 @@ Không có `GET /api/monitors/:id` riêng; thông tin website được lấy t�
 
 Credential tĩnh của từng Agent chỉ dùng để đổi lấy JWT tương ứng; không dùng role User/Admin. Monitoring JWT chỉ có audience `monitoring-agent`; Log JWT chỉ có audience `log-agent`. Cả hai bị thu hồi khi xóa Agent hoặc rotate credential. TCP JSON Lines Log Receiver vẫn giữ giao thức hiện tại nhưng kiểm tra lại JWT Agent ở mỗi message. Agent cũ có thể đổi credential cũ trong giai đoạn chuyển tiếp; hãy rotate credential để tách riêng Monitoring/Log token.
 
+#### Analysis Server và hệ thống
+
+| Method | Endpoint | Quyền | Mục đích |
+| --- | --- | --- | --- |
+| `POST` | `/api/analysis-server/auth` | Analysis Server credential | Đổi `server_id` + `credential` thành JWT ngắn hạn. |
+| `POST` | `/api/analysis-server/heartbeat` | Analysis Server JWT | Cập nhật heartbeat, queue counters, last forwarded time và lỗi gần nhất. |
+| `POST` | `/api/analysis-server/ingest` | Analysis Server JWT | Nhận batch tối đa 100 entities; yêu cầu `messageId`, entity ID duy nhất, timestamp và SHA-256 `payloadHash`. |
+| `GET/POST` | `/api/analysis-servers` | Admin | Quản lý Analysis Server và danh sách Agent được phép. |
+| `PATCH/DELETE` | `/api/analysis-servers/:id` | Admin | Cập nhật cấu hình hoặc thu hồi server; credential rotation có route riêng. |
+| `GET` | `/api/log-analysis`, `/api/log-correlations`, `/api/log-anomalies`, `/api/root-causes` | Admin | Tra cứu kết quả được đồng bộ từ Analysis Server. |
+| `GET` | `/api/system-incidents` | Admin; User | Admin xem tất cả. User chỉ xem sự cố ERROR/CRITICAL của website được gán. |
+| `GET` | `/api/system-incidents/:id` | Admin | Xem chi tiết system incident. |
+| `PATCH` | `/api/system-incidents/:id` | Admin | Cập nhật trạng thái system incident. |
+| `GET` | `/api/dashboard/system-summary` | Admin | Thống kê target, heartbeat, Log, tài nguyên và system incidents. |
+| `GET/POST` | `/api/monitoring-targets` | Đã đăng nhập / Admin | Liệt kê target theo phân quyền; tạo target yêu cầu Admin. |
+| `PATCH` | `/api/monitoring-targets/:id` | Admin | Cập nhật cấu hình target. |
+
+Analysis Server chỉ được gửi dữ liệu cho Agent trong allowlist của server; target ID nếu có phải được liên kết với cùng Agent. Ingestion receipts và notification outbox cần MongoDB để bảo đảm tính bền vững. Hướng dẫn triển khai cụ thể: [Ubuntu VM 1](./docs/ubuntu-vm1-agent.md) và [Ubuntu VM 2](./docs/ubuntu-vm2-analysis-server.md). Mã nguồn VM 2 hiện không có trong repository nên cross-language hash fixture và kết nối thực tế vẫn cần kiểm tra trên VM.
+
 #### Chẩn đoán, sự cố và báo cáo
 
 | Method | Endpoint | Quyền | Body / query / mục đích |
 | --- | --- | --- | --- |
-| `POST` | `/api/diagnosis/translate` | Đã đăng nhập | Dịch nội dung chẩn đoán; cần cấu hình AI. |
 | `GET` | `/api/incidents?range=7d&monitorId=<id>` | Đã đăng nhập | Danh sách sự cố trong khoảng thời gian; User chỉ xem website được gán. |
 | `GET` | `/api/reports?range=7d&monitorId=<id>` | Đã đăng nhập | Báo cáo tổng hợp, chuỗi thời gian và thống kê theo website. |
 
@@ -347,7 +370,7 @@ $agent | Select-Object id, agentId
 
 Hai credential chỉ trả về một lần khi tạo Agent. Lưu riêng `monitoringToken` và `logToken` bằng secret store của hệ điều hành; không echo, commit, ghi log hoặc chia sẻ. Dùng `monitoringToken` cho Monitoring Agent, `logToken` cho Log Agent. `GET /api/agents` xem trạng thái; `GET /api/agents/<id>/metrics?range=1d` đọc metrics; `POST /api/agents/<id>/credentials/rotate` cấp lại cả hai credential và thu hồi JWT cũ; `DELETE /api/agents/<id>` thu hồi Agent.
 
-Admin cũng có thể mở **Thêm website → Máy LAN** trong dashboard để đăng ký Agent. Nhập tên máy và mã Agent duy nhất; có thể dùng IPv4 LAN làm mã cho dễ nhận diện. IPv4 này chỉ là mã Agent, không phải địa chỉ kết nối: Agent trên máy chủ động gửi dữ liệu tới backend HTTPS. Giao diện sẽ hiển thị cấu hình Monitoring Agent một lần. Sau khi Agent kết nối, CPU/RAM/Disk mới nhất được hiển thị ở trang **Nhật ký Log**. Trong mục **Chọn máy giám sát Log**, chỉ Agent được tích chọn mới gửi Log lên server; khi bỏ chọn, Log được giữ trong hàng đợi cục bộ trên máy và gửi bù khi bật lại.
+Admin cũng có thể mở **Thêm website → Máy LAN** trong dashboard để đăng ký Agent. Nhập tên máy, mã Agent duy nhất và IPv4 LAN thật của máy (hai trường mã Agent và IP LAN được lưu riêng). IP LAN phải thuộc `MONITOR_LOCAL_IP_ALLOWLIST` để Admin có thể gán quyền xem Log cho User. Agent trên máy chủ chủ động gửi dữ liệu tới backend HTTPS; IP LAN không được dùng làm địa chỉ kết nối. Giao diện sẽ hiển thị cấu hình Monitoring Agent một lần. Sau khi Agent kết nối, CPU/RAM/Disk mới nhất được hiển thị ở trang **Nhật ký Log** của Admin. Trong mục **Chọn máy giám sát Log**, chỉ Agent được tích chọn mới gửi Log lên server; khi bỏ chọn, Log được giữ trong hàng đợi cục bộ trên máy và gửi bù khi bật lại. User được Admin gán Agent/máy local có IP thuộc `MONITOR_LOCAL_IP_ALLOWLIST` có thể xem Log `ERROR`/`CRITICAL` tương ứng; User vẫn chỉ xem sự cố ERROR/CRITICAL của website được gán.
 
 ### 2. Cài và chạy trên máy chủ cần theo dõi
 

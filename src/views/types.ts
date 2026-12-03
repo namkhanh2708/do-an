@@ -30,7 +30,11 @@ export interface PageContentProps {
   onAccountCreate: (username: string, password: string, role: UserRole, email: string) => Promise<void>;
   onAccountUpdate: (id: string, changes: { username?: string; password?: string; role?: UserRole; isActive?: boolean; email?: string }) => Promise<void>;
   onAccountDelete: (id: string) => Promise<void>;
-  onMonitorAssignmentsChange: (userId: string, monitorIds: string[]) => Promise<void>;
+  onMonitorAssignmentsChange: (
+    userId: string,
+    monitorIds: string[],
+    logAgentIds?: string[],
+  ) => Promise<void>;
   incidentSelection: OutageSelection | null;
   setIncidentSelection: (selection: OutageSelection | null) => void;
   onOutageSelect: (selection: OutageSelection) => void;
@@ -110,4 +114,5 @@ export type ReportsPageProps = Pick<
   | 'monitorFilter'
   | 'setMonitorFilter'
   | 'exportCsv'
+  | 'isAdmin'
 >;

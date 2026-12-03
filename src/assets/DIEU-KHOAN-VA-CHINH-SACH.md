@@ -85,7 +85,7 @@ Dữ liệu giám sát được lưu trong MongoDB, một số dữ liệu vận
 Ứng dụng không bán thông tin cá nhân. Thông tin có thể được xử lý bởi nhà cung cấp cần thiết để cung cấp tính năng mà đơn vị vận hành đã cấu hình:
 
 - Nhà cung cấp email SMTP có thể nhận địa chỉ email và nội dung cần thiết để gửi mã đặt lại mật khẩu hoặc cảnh báo.
-- Nếu bật phân tích AI qua Groq, dữ liệu phục vụ phân tích có thể gồm hostname, trạng thái, mã HTTP, lỗi, độ trễ, thời điểm và lịch sử kiểm tra liên quan. Ứng dụng không gửi URL đầy đủ hoặc query string trong yêu cầu phân tích này.
+- Hướng dẫn sự cố và nội dung tiếng Việt/tiếng Anh được tạo cục bộ từ các quy tắc tích hợp; tính năng này không gửi dữ liệu giám sát tới nhà cung cấp AI bên ngoài.
 - Quản trị viên có thể xem và quản lý tài khoản, website cùng dữ liệu liên quan theo quyền quản trị. Người dùng chỉ được xem website được gán cho tài khoản của mình.
 
 Việc xử lý của nhà cung cấp còn tuân theo điều khoản và chính sách riêng của họ. Thông tin cũng có thể được cung cấp khi có yêu cầu hợp pháp từ cơ quan có thẩm quyền.

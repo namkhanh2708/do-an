@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authenticateAgent, collectMetrics, parseConfiguration, runAgent } from './monitoring-agent.js';
+import { authenticateAgent, checkLocalTarget, collectMetrics, parseConfiguration, runAgent } from './monitoring-agent.js';
 
 const validEnvironment = {
   MONITORING_API_URL: 'https://monitor.example.com',
@@ -76,13 +76,14 @@ test('agent exchanges its credential for a short-lived JWT before sending metric
           json: async () => ({ access_token: 'signed-agent-jwt', expires_in: 3600 }),
         };
       }
+      if (url.pathname.endsWith('/targets')) return { ok: true, json: async () => ({ targets: [] }) };
       return { ok: true };
     },
     shouldStop: () => sent.some((request) => request.url.pathname.endsWith('/metrics')),
     log: () => {},
     errorLog: (message) => assert.fail(message),
   });
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
   assert.equal(sent[0].url.protocol, 'https:');
   assert.deepEqual(JSON.parse(sent[0].options.body), {
     agent_id: configuration.agentId,
@@ -91,6 +92,7 @@ test('agent exchanges its credential for a short-lived JWT before sending metric
   });
   assert.equal(sent[1].options.headers.authorization, 'Bearer signed-agent-jwt');
   assert.equal(JSON.parse(sent[1].options.body).agentId, configuration.agentId);
+  assert.equal(sent[2].url.pathname, '/api/agent/targets');
 });
 
 test('Agent authentication rejects an invalid token response', async () => {
@@ -99,4 +101,72 @@ test('Agent authentication rejects an invalid token response', async () => {
     ok: true,
     json: async () => ({ access_token: '' }),
   })), /invalid Agent access token/i);
+});
+
+test('local HTTP checks report HTTP status and allow only same-origin redirects', async () => {
+  let requests = 0;
+  const result = await checkLocalTarget({
+    id: 'target-1',
+    url: 'http://127.0.0.1:8080/health',
+  }, {
+    now: () => 1000,
+    fetchRequest: async () => {
+      requests += 1;
+      return requests === 1
+        ? { status: 302, headers: new Headers({ location: '/status' }), body: { cancel: async () => {} } }
+        : { status: 404, headers: new Headers(), body: { cancel: async () => {} } };
+    },
+  });
+  assert.equal(requests, 2);
+  assert.equal(result.httpStatus, 404);
+  assert.equal(result.error, '');
+
+  const rejected = await checkLocalTarget({
+    id: 'target-2',
+    url: 'http://127.0.0.1:8080/health',
+  }, {
+    fetchRequest: async () => ({
+      status: 302,
+      headers: new Headers({ location: 'http://other.example/redirect' }),
+      body: { cancel: async () => {} },
+    }),
+  });
+  assert.equal(rejected.httpStatus, null);
+  assert.match(rejected.error, /origin khác/);
+});
+
+test('agent polls assigned local targets and reports their HTTP check results', async () => {
+  const configuration = {
+    apiUrl: new URL('https://monitor.example.com/api/agent/metrics'),
+    authUrl: new URL('https://monitor.example.com/api/agent/auth'),
+    agentId: 'agent-id',
+    token: 'a'.repeat(64),
+    intervalSeconds: 30,
+  };
+  const checks = [];
+  await runAgent(configuration, {
+    collect: async () => ({ sampledAt: new Date().toISOString() }),
+    send: async (url, options = {}) => {
+      if (url.pathname.endsWith('/auth')) return { ok: true, json: async () => ({ access_token: 'jwt', expires_in: 3600 }) };
+      if (url.pathname.endsWith('/metrics')) return { ok: true };
+      if (url.pathname.endsWith('/targets')) return {
+        ok: true,
+        json: async () => ({ targets: [{ id: 'local-site', url: 'http://127.0.0.1:8080/', intervalSeconds: 15 }] }),
+      };
+      if (url.pathname.endsWith('/http-checks')) {
+        checks.push(JSON.parse(options.body).checks[0]);
+        return { ok: true };
+      }
+      if (url.hostname === '127.0.0.1') {
+        return { status: 404, headers: new Headers(), body: { cancel: async () => {} } };
+      }
+      assert.fail(`Unexpected request: ${url}`);
+    },
+    shouldStop: () => checks.length > 0,
+    log: () => {},
+    errorLog: (message) => assert.fail(message),
+  });
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].targetId, 'local-site');
+  assert.equal(checks[0].httpStatus, 404);
 });

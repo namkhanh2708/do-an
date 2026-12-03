@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -14,7 +15,8 @@ import { DiagnosisPanel, LoadingRow, MetricCard, PanelHeading } from '../compone
 import { PerformanceChart, StatusBadge } from '../components/charts';
 import { formatDate, formatDuration, formatMs, formatPercent } from '../utils/format';
 import { rangeLabels } from '../utils/report';
-import type { Incident } from '../types/monitor';
+import type { Incident, SystemIncident, SystemMonitoringSummary } from '../types/monitor';
+import { api } from '../api';
 import type { ReportsPageProps } from './types';
 import { tw } from './tailwind';
 import { useLanguage } from '../i18n';
@@ -30,8 +32,27 @@ export default function ReportsPage({
   monitorFilter,
   setMonitorFilter,
   exportCsv,
+  isAdmin,
 }: ReportsPageProps) {
   const { t, language } = useLanguage();
+  const [systemSummary, setSystemSummary] = useState<SystemMonitoringSummary | null>(null);
+  const [systemIncidents, setSystemIncidents] = useState<SystemIncident[]>([]);
+  const [systemReportError, setSystemReportError] = useState('');
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    Promise.all([api.systemSummary(), api.systemIncidents()])
+      .then(([summaryResult, incidentResult]) => {
+        if (!active) return;
+        setSystemSummary(summaryResult);
+        setSystemIncidents(incidentResult);
+        setSystemReportError('');
+      })
+      .catch((error: unknown) => {
+        if (active) setSystemReportError(error instanceof Error ? error.message : t('Không thể tải báo cáo hệ thống.'));
+      });
+    return () => { active = false; };
+  }, [isAdmin, t]);
   const reportIncidents = incidents
     .filter((incident) => !monitorFilter || incident.monitorId === monitorFilter)
     .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
@@ -55,6 +76,31 @@ export default function ReportsPage({
         <MetricCard icon={<AlertTriangle size={17} />} label={t('SỰ CỐ')} value={String(report.summary.incidentCount)} note={t('Trong khoảng đã chọn')} color="amber" />
         <MetricCard icon={<Clock3 size={17} />} label={t('THỜI GIAN KHÔI PHỤC TB')} value={formatDuration(report.summary.meanRecoveryTimeMs, language)} note={t('Các sự cố đã xử lý')} color="purple" />
       </section>
+
+      {isAdmin && (
+        <section className={tw('panel table-panel system-report-panel')}>
+          <PanelHeading title={t('Báo cáo hệ thống')} subtitle={t('Trạng thái Agent, Analysis Server, Log và sự cố hệ thống.')} />
+          {systemReportError && <p className={tw('filter-error')}>{t(systemReportError)}</p>}
+          {systemSummary && (
+            <>
+              <div className="system-report-summary">
+                <span>{t('Agent Online')} <strong>{systemSummary.agents.online}</strong></span>
+                <span>{t('Analysis Server Online')} <strong>{systemSummary.analysisServers.online}</strong></span>
+                <span>{t('Tổng Log')} <strong>{systemSummary.logs.total}</strong></span>
+                <span>{t('Log lỗi')} <strong>{systemSummary.logs.errors}</strong></span>
+                <span>{t('Sự cố đang mở')} <strong>{systemSummary.activeSystemIncidents}</strong></span>
+              </div>
+              {systemIncidents.length > 0 && <div className={tw('table-scroll')}>
+                <table><thead><tr><th>{t('SỰ CỐ')}</th><th>{t('MÁY CHỦ')}</th><th>{t('MỨC ĐỘ')}</th><th>{t('TRẠNG THÁI')}</th><th>{t('LẦN CUỐI')}</th></tr></thead>
+                  <tbody>{systemIncidents.slice(0, 10).map((incident) => <tr key={incident.id}>
+                    <td><strong>{incident.rootCause}</strong></td><td>{incident.hostname}</td><td>{incident.severity}</td><td>{t(incident.status)}</td><td>{formatDate(incident.lastSeenAt, language)}</td>
+                  </tr>)}</tbody>
+                </table>
+              </div>}
+            </>
+          )}
+        </section>
+      )}
 
       <section className={tw('panel chart-panel report-chart')}>
         <div className={tw('panel-heading')}><div><h2>{t('Thời gian phản hồi theo thời gian')}</h2><p>{t('Chỉ tính các lượt kiểm tra phản hồi thành công')}</p></div></div>

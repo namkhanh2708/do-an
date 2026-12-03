@@ -156,7 +156,6 @@ export default function AppShell({
             </div>
             <p>{t(health?.storage === 'mongodb' ? 'MongoDB đã kết nối' : 'Dữ liệu mất khi khởi động lại')}</p>
             <div className={tw('system-caption')}><span>{t('Thông báo email')}</span><b>{t(health?.email ? 'Đã bật' : 'Chưa cấu hình')}</b></div>
-            <div className={tw('system-caption')}><span>{t('Phân tích AI')}</span><b>{t(health?.ai ? 'Đã cấu hình' : 'Chưa cấu hình')}</b></div>
           </div>
           <div className={tw('user-card')}>
             <button className={tw('user-profile-button')} type="button" onClick={() => setProfileOpen(true)} aria-label={t('Xem thông tin tài khoản')}>
@@ -168,7 +167,7 @@ export default function AppShell({
               <LogOut size={15} />
             </button>
           </div>
-          <span className={tw('sidebar-version')}>Version 1.3.0</span>
+          <span className={tw('sidebar-version')}>Version 2.0.0</span>
         </div>
       </aside>
       {mobileNavOpen && (

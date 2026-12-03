@@ -1,4 +1,6 @@
 export type MonitorStatus = 'UP' | 'DOWN' | 'SLOW' | 'UNKNOWN';
+export type MonitoringTargetType = 'PUBLIC_WEBSITE' | 'LOCAL_WEBSITE' | 'LOCAL_HOST';
+export type HttpCheckMode = 'CENTRAL' | 'AGENT';
 export type UserRole = 'admin' | 'user';
 
 export interface Account {
@@ -14,6 +16,19 @@ export interface Monitor {
   id: string;
   name: string;
   url: string;
+  targetType?: MonitoringTargetType;
+  ipAddress?: string;
+  hostname?: string;
+  operatingSystem?: string;
+  checkMode?: HttpCheckMode;
+  agentId?: string;
+  applicationService?: string;
+  logSource?: string;
+  httpMonitoringEnabled?: boolean;
+  logMonitoringEnabled?: boolean;
+  resourceMonitoringEnabled?: boolean;
+  emailAlertEnabled?: boolean;
+  analysisServerId?: string;
   enabled: boolean;
   intervalSeconds: number;
   slowThresholdMs: number;
@@ -43,7 +58,7 @@ export interface Diagnosis {
   possibleCauses: string[];
   recommendedActions: string[];
   confidenceNote: string;
-  source?: 'ai' | 'ai-pending' | 'ai-unavailable' | 'rules';
+  source?: 'rules';
 }
 
 export interface Incident {
@@ -85,7 +100,6 @@ export interface ApiHealth {
   status: string;
   storage: 'mongodb' | 'memory';
   email: boolean;
-  ai: boolean;
 }
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
@@ -95,6 +109,8 @@ export interface MonitoringAgentSummary {
   id: string;
   agentId: string;
   name: string;
+  ipAddress: string;
+  ownerId: string;
   intervalSeconds: number;
   hostname: string;
   lastSeenAt: string | null;
@@ -106,12 +122,15 @@ export interface UpdateAgentInput {
   name: string;
   agentId: string;
   intervalSeconds: number;
+  ipAddress: string;
+  ownerId?: string;
 }
 
 export interface CreateAgentInput {
   name: string;
   agentId: string;
   intervalSeconds: number;
+  ipAddress: string;
 }
 
 export interface CreatedMonitoringAgent {
@@ -121,6 +140,7 @@ export interface CreatedMonitoringAgent {
   status: 'ONLINE' | 'OFFLINE';
   credentials: {
     monitoring_token: string;
+    log_token: string;
   };
 }
 
@@ -161,7 +181,120 @@ export interface LogPage {
   items: LogEvent[];
 }
 
+export type LogAccessTarget =
+  | {
+    kind: 'agent';
+    id: string;
+    agentId: string;
+    name: string;
+    ipAddress: string;
+    hostname: string;
+    ownerId: string;
+    allowed: boolean;
+  }
+  | {
+    kind: 'monitor';
+    id: string;
+    name: string;
+    ipAddress: string;
+    hostname: string;
+    targetType: MonitoringTargetType;
+    agentId: string;
+    ownerId: string;
+    allowed: boolean;
+  };
+
 export type MonitorInput = Pick<
   Monitor,
-  'name' | 'url' | 'enabled' | 'intervalSeconds' | 'slowThresholdMs' | 'ownerId'
->;
+  'name' | 'enabled' | 'intervalSeconds' | 'slowThresholdMs' | 'ownerId'
+> & Partial<Pick<
+  Monitor,
+  | 'url'
+  | 'targetType'
+  | 'ipAddress'
+  | 'hostname'
+  | 'operatingSystem'
+  | 'checkMode'
+  | 'agentId'
+  | 'applicationService'
+  | 'logSource'
+  | 'httpMonitoringEnabled'
+  | 'logMonitoringEnabled'
+  | 'resourceMonitoringEnabled'
+  | 'emailAlertEnabled'
+  | 'analysisServerId'
+>>;
+
+export interface AnalysisServerSummary {
+  id: string;
+  serverId: string;
+  name: string;
+  ipAddress: string;
+  allowedAgentIds: string[];
+  isActive: boolean;
+  status: 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
+  lastHeartbeatAt: string | null;
+  lastForwardedAt: string | null;
+  pendingQueue: number | null;
+  retryQueue: number | null;
+  sentMessages: number | null;
+  lastError: string;
+}
+
+export interface CreatedAnalysisServer extends AnalysisServerSummary {
+  credentials: { analysis_server_token: string };
+}
+
+export type SystemIncidentStatus = 'OPEN' | 'ACKNOWLEDGED' | 'INVESTIGATING' | 'RESOLVED';
+
+export interface SystemIncident {
+  id: string;
+  entityId: string;
+  targetId: string;
+  agentId: string;
+  hostname: string;
+  service: string;
+  title?: string;
+  severity: string;
+  rootCause: string;
+  confidence: number | null;
+  evidence: unknown[];
+  recommendations: string[];
+  relatedLogs: string[];
+  status: SystemIncidentStatus;
+  occurrences: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+  adminResolvedAt: string | null;
+  notificationStatus: 'PENDING' | 'SENT' | 'SKIPPED' | 'FAILED';
+}
+
+export interface SystemMonitoringSummary {
+  targets: { total: number; publicWebsites: number; localWebsites: number; localHosts: number };
+  agents: { online: number; offline: number };
+  analysisServers: { online: number; offline: number; unknown: number };
+  logs: { total: number; errors: number; byLevel: Record<string, number> };
+  activeSystemIncidents: number;
+  resources: {
+    targetId: string;
+    name: string;
+    agentId: string;
+    agentStatus: 'ONLINE' | 'OFFLINE';
+    sampledAt: string | null;
+    metrics: AgentMetrics | null;
+  }[];
+  thresholds: { cpu: number; memory: number; disk: number };
+}
+
+export interface AnalysisRecord {
+  id: string;
+  entityId: string;
+  targetId: string;
+  agentId: string;
+  hostname: string;
+  service: string;
+  severity: string;
+  occurredAt: string;
+  payload: Record<string, unknown>;
+}

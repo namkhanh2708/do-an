@@ -1,34 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Cpu, Filter, HardDrive, MemoryStick, Pencil, RotateCcw, Server, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Cpu, Filter, HardDrive, MemoryStick, Pencil, RotateCcw, Server, X } from 'lucide-react';
 import { api } from '../api';
 import { LoadingRow, PanelHeading } from '../components/dashboard-widgets';
 import type {
   AgentMetricsResponse,
-  LogEvent,
-  LogLevel,
-  LogSource,
+  LogAccessTarget,
+  LogPage,
   MonitoringAgentSummary,
+  SystemIncident,
   UpdateAgentInput,
 } from '../types/monitor';
 import { formatDate } from '../utils/format';
 import { useLanguage } from '../i18n';
 import { tw } from './tailwind';
 
-const pageSize = 50;
-const levels: LogLevel[] = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'];
-const sources: LogSource[] = ['system', 'application'];
-const levelStyles: Record<LogLevel, string> = {
-  DEBUG: 'log-level log-level-debug',
-  INFO: 'log-level log-level-info',
-  WARNING: 'log-level log-level-warning',
-  ERROR: 'log-level log-level-error',
-  CRITICAL: 'log-level log-level-critical',
-};
+const incidentSeverities = ['CRITICAL', 'ERROR', 'WARNING'];
+const incidentPageSize = 20;
 
 interface FilterDraft {
   agentId: string;
-  level: LogLevel | '';
-  source: LogSource | '';
+  severity: string;
   from: string;
   to: string;
 }
@@ -36,18 +27,18 @@ interface FilterDraft {
 interface AgentEditDraft {
   name: string;
   agentId: string;
+  ipAddress: string;
   intervalSeconds: string;
 }
 
 const emptyFilters: FilterDraft = {
   agentId: '',
-  level: '',
-  source: '',
+  severity: '',
   from: '',
   to: '',
 };
 
-export default function LogsPage() {
+export default function LogsPage({ isAdmin }: { isAdmin: boolean }) {
   const { t, language } = useLanguage();
   const [agents, setAgents] = useState<MonitoringAgentSummary[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
@@ -58,21 +49,35 @@ export default function LogsPage() {
   const [agentLogMonitoringError, setAgentLogMonitoringError] = useState('');
   const [updatingAgentLogMonitoring, setUpdatingAgentLogMonitoring] = useState(false);
   const [editingAgent, setEditingAgent] = useState<MonitoringAgentSummary | null>(null);
-  const [agentEditDraft, setAgentEditDraft] = useState<AgentEditDraft>({ name: '', agentId: '', intervalSeconds: '30' });
+  const [agentEditDraft, setAgentEditDraft] = useState<AgentEditDraft>({
+    name: '',
+    agentId: '',
+    ipAddress: '',
+    intervalSeconds: '30',
+  });
   const [agentEditError, setAgentEditError] = useState('');
   const [savingAgentEdit, setSavingAgentEdit] = useState(false);
   const [draft, setDraft] = useState<FilterDraft>(emptyFilters);
   const [filters, setFilters] = useState<FilterDraft>(emptyFilters);
-  const [items, setItems] = useState<LogEvent[]>([]);
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [incidents, setIncidents] = useState<SystemIncident[]>([]);
+  const [logTargets, setLogTargets] = useState<LogAccessTarget[]>([]);
+  const [selectedLogTargetId, setSelectedLogTargetId] = useState('');
+  const [logTargetsError, setLogTargetsError] = useState('');
+  const [logPage, setLogPage] = useState<LogPage | null>(null);
+  const [logPageNumber, setLogPageNumber] = useState(1);
+  const [logPageLoading, setLogPageLoading] = useState(false);
+  const [logPageError, setLogPageError] = useState('');
+  const [incidentPage, setIncidentPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
+  const [incidentPollKey, setIncidentPollKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [logsError, setLogsError] = useState('');
   const [agentsError, setAgentsError] = useState('');
   const [filterError, setFilterError] = useState('');
+  const visibleSeverities = isAdmin ? incidentSeverities : incidentSeverities.filter((severity) => severity !== 'WARNING');
 
   useEffect(() => {
+    if (!isAdmin) return;
     let active = true;
     api.agents()
       .then((result) => {
@@ -87,10 +92,28 @@ export default function LogsPage() {
       })
       .catch(() => { if (active) setAgentsError(t('Không thể tải danh sách Agent.')); });
     return () => { active = false; };
-  }, [reloadKey, t]);
+  }, [isAdmin, reloadKey, t]);
 
   useEffect(() => {
-    if (!selectedAgentId) {
+    if (isAdmin) return;
+    let active = true;
+    api.logTargets()
+      .then((targets) => {
+        if (!active) return;
+        setLogTargets(targets);
+        setSelectedLogTargetId((current) => (
+          targets.some((target) => target.id === current) ? current : targets[0]?.id ?? ''
+        ));
+        setLogTargetsError('');
+      })
+      .catch((error: unknown) => {
+        if (active) setLogTargetsError(error instanceof Error ? error.message : t('Không thể tải máy local được gán.'));
+      });
+    return () => { active = false; };
+  }, [isAdmin, reloadKey, t]);
+
+  useEffect(() => {
+    if (!isAdmin || !selectedAgentId) {
       setAgentMetrics(null);
       setAgentMetricsError('');
       return;
@@ -105,7 +128,43 @@ export default function LogsPage() {
       })
       .finally(() => { if (active) setAgentMetricsLoading(false); });
     return () => { active = false; };
-  }, [selectedAgentId, reloadKey, t]);
+  }, [isAdmin, selectedAgentId, reloadKey, t]);
+
+  useEffect(() => {
+    if (isAdmin || !selectedLogTargetId) {
+      setLogPage(null);
+      setLogPageLoading(false);
+      return;
+    }
+    let active = true;
+    setLogPageLoading(true);
+    setLogPageError('');
+    const selectedTarget = logTargets.find((target) => target.id === selectedLogTargetId);
+    if (!selectedTarget) {
+      setLogPage(null);
+      setLogPageLoading(false);
+      return;
+    }
+    const targetFilter = selectedTarget.kind === 'agent'
+      ? { agentId: selectedTarget.agentId }
+      : { targetId: selectedTarget.id };
+    api.logs({ page: logPageNumber, limit: 50, ...targetFilter })
+      .then((result) => { if (active) setLogPage(result); })
+      .catch((error: unknown) => {
+        if (active) setLogPageError(error instanceof Error ? error.message : t('Không thể tải Log.'));
+      })
+      .finally(() => { if (active) setLogPageLoading(false); });
+    return () => { active = false; };
+  }, [isAdmin, logPageNumber, logTargets, reloadKey, selectedLogTargetId, t]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setIncidentPollKey((value) => value + 1);
+      }
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setReloadKey((value) => value + 1), 30_000);
@@ -114,32 +173,32 @@ export default function LogsPage() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     setLogsError('');
-    api.logs({
-      page,
-      limit: pageSize,
+    api.systemIncidents({
       agentId: filters.agentId || undefined,
-      agentIds: filters.agentId ? undefined : agents.filter((agent) => agent.logMonitoringEnabled).map((agent) => agent.agentId),
-      level: filters.level || undefined,
-      source: filters.source || undefined,
+      severity: filters.severity || undefined,
       from: filters.from || undefined,
       to: filters.to || undefined,
     })
       .then((result) => {
         if (!active) return;
-        setItems(result.items);
-        setTotal(result.total);
+        setIncidents(result);
       })
       .catch((error: unknown) => {
-        if (active) setLogsError(error instanceof Error ? error.message : t('Không thể tải Log.'));
+        if (active) setLogsError(error instanceof Error ? error.message : t('Không thể tải sự cố hệ thống.'));
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [agents, filters, page, reloadKey, t]);
+  }, [filters, incidentPollKey, reloadKey, t]);
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const agentNames = new Map(agents.map((agent) => [agent.agentId, agent.name]));
+  const criticalCount = incidents.filter((incident) => incident.severity.toUpperCase() === 'CRITICAL').length;
+  const errorCount = incidents.filter((incident) => incident.severity.toUpperCase() === 'ERROR').length;
+  const totalIncidentPages = Math.max(1, Math.ceil(incidents.length / incidentPageSize));
+  const visibleIncidents = incidents.slice(
+    (incidentPage - 1) * incidentPageSize,
+    incidentPage * incidentPageSize,
+  );
   const monitoredAgents = agents.filter((agent) => agent.logMonitoringEnabled);
   const selectedAgent = monitoredAgents.find((agent) => agent.id === selectedAgentId);
   const latestMetrics = agentMetrics?.samples[0]?.metrics;
@@ -157,7 +216,6 @@ export default function LogsPage() {
       if (!enabled && filters.agentId === agent.agentId) {
         setDraft((current) => ({ ...current, agentId: '' }));
         setFilters((current) => ({ ...current, agentId: '' }));
-        setPage(1);
       }
       setReloadKey((value) => value + 1);
     } catch (error) {
@@ -171,6 +229,7 @@ export default function LogsPage() {
     setAgentEditDraft({
       name: agent.name,
       agentId: agent.agentId,
+      ipAddress: agent.ipAddress || '',
       intervalSeconds: String(agent.intervalSeconds),
     });
     setAgentEditError('');
@@ -186,6 +245,7 @@ export default function LogsPage() {
     const changes: UpdateAgentInput = {
       name: agentEditDraft.name.trim(),
       agentId: agentEditDraft.agentId.trim(),
+      ipAddress: agentEditDraft.ipAddress.trim(),
       intervalSeconds: Number(agentEditDraft.intervalSeconds),
     };
     try {
@@ -198,7 +258,6 @@ export default function LogsPage() {
         setFilters((current) => current.agentId === editingAgent.agentId
           ? { ...current, agentId: updatedAgent.agentId }
           : current);
-        setPage(1);
       }
       setEditingAgent(null);
       setReloadKey((value) => value + 1);
@@ -232,7 +291,8 @@ export default function LogsPage() {
       from: from?.toISOString() ?? '',
       to: to?.toISOString() ?? '',
     });
-    setPage(1);
+    setIncidentPage(1);
+    setLoading(true);
     setReloadKey((value) => value + 1);
   }
 
@@ -240,12 +300,15 @@ export default function LogsPage() {
     setDraft(emptyFilters);
     setFilters(emptyFilters);
     setFilterError('');
-    setPage(1);
+    setIncidentPage(1);
+    setLoading(true);
     setReloadKey((value) => value + 1);
   }
 
   return (
     <>
+      {isAdmin && (
+        <>
       <section className={tw('panel table-panel')}>
         <PanelHeading
           title={t('Máy chủ đã thêm')}
@@ -430,6 +493,19 @@ export default function LogsPage() {
                 <small>{t('Nếu đổi Agent ID, hãy cập nhật agent_id trong cấu hình trên VM rồi khởi động lại Agent.')}</small>
               </label>
               <label>
+                {t('Địa chỉ IPv4 LAN')}
+                <input
+                  required
+                  type="text"
+                  inputMode="decimal"
+                  maxLength={15}
+                  pattern="[0-9]{1,3}(\.[0-9]{1,3}){3}"
+                  value={agentEditDraft.ipAddress}
+                  onChange={(event) => setAgentEditDraft((current) => ({ ...current, ipAddress: event.target.value }))}
+                />
+                <small>{t('Chỉ Agent có IP nằm trong MONITOR_LOCAL_IP_ALLOWLIST mới được cấp quyền xem Log.')}</small>
+              </label>
+              <label>
                 {t('Tần suất gửi chỉ số')}
                 <select
                   value={agentEditDraft.intervalSeconds}
@@ -438,6 +514,7 @@ export default function LogsPage() {
                   <option value="15">{t('Mỗi 15 giây')}</option>
                   <option value="30">{t('Mỗi 30 giây')}</option>
                   <option value="60">{t('Mỗi 1 phút')}</option>
+                  <option value="180">{t('Mỗi 3 phút')}</option>
                   <option value="300">{t('Mỗi 5 phút')}</option>
                 </select>
                 <small>{t('Đổi chu kỳ cần cập nhật MONITORING_INTERVAL_SECONDS trên VM và khởi động lại Agent.')}</small>
@@ -460,9 +537,11 @@ export default function LogsPage() {
           </section>
         </div>
       )}
+        </>
+      )}
       <section className={tw('panel table-panel')}>
         <form className={tw('log-filter-row')} onSubmit={applyFilters}>
-          <label className={tw('log-filter')}>
+          {isAdmin && <label className={tw('log-filter')}>
             {t('Từ Agent')}
             <select
               value={draft.agentId}
@@ -475,29 +554,15 @@ export default function LogsPage() {
                 </option>
               ))}
             </select>
-          </label>
+          </label>}
           <label className={tw('log-filter')}>
             {t('Mức độ')}
             <select
-              value={draft.level}
-              onChange={(event) => setDraft({ ...draft, level: event.target.value as LogLevel | '' })}
+              value={draft.severity}
+              onChange={(event) => setDraft({ ...draft, severity: event.target.value })}
             >
-              <option value="">{t('Mọi mức độ')}</option>
-              {levels.map((level) => <option key={level} value={level}>{level}</option>)}
-            </select>
-          </label>
-          <label className={tw('log-filter')}>
-            {t('Nguồn Log')}
-            <select
-              value={draft.source}
-              onChange={(event) => setDraft({ ...draft, source: event.target.value as LogSource | '' })}
-            >
-              <option value="">{t('Mọi nguồn')}</option>
-              {sources.map((source) => (
-                <option key={source} value={source}>
-                  {t(source === 'system' ? 'Hệ thống' : 'Ứng dụng')}
-                </option>
-              ))}
+              <option value="">{t(isAdmin ? 'Mọi mức độ' : 'ERROR / CRITICAL')}</option>
+              {visibleSeverities.map((severity) => <option key={severity} value={severity}>{severity}</option>)}
             </select>
           </label>
           <label className={tw('log-filter')}>
@@ -533,84 +598,263 @@ export default function LogsPage() {
         )}
       </section>
 
+      {!isAdmin && (
+        <section className={tw('panel table-panel')}>
+          <PanelHeading
+            title={t('Nhật ký Log local')}
+            subtitle={t('Chỉ hiển thị Log ERROR/CRITICAL của máy local được Admin gán trong dải mạng được cho phép.')}
+            action={logTargets.length > 0 && (
+              <label className={tw('log-filter')}>
+                {t('Máy local')}
+                <select
+                  value={selectedLogTargetId}
+                  onChange={(event) => {
+                    setSelectedLogTargetId(event.target.value);
+                    setLogPageNumber(1);
+                  }}
+                >
+                  {logTargets.map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.name} ({target.ipAddress || target.hostname || target.agentId || target.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          />
+          {logTargetsError ? (
+            <div className={tw('inline-error')} role="alert">{logTargetsError}</div>
+          ) : logTargets.length === 0 ? (
+            <p className={tw('agent-empty')}>{t('Không có máy local trong dải mạng được phép đã được Admin gán cho bạn.')}</p>
+          ) : logPageError ? (
+            <div className={tw('inline-error')} role="alert">{logPageError}</div>
+          ) : logPageLoading ? (
+            <LoadingRow />
+          ) : !logPage?.items.length ? (
+            <p className={tw('agent-empty')}>{t('Chưa có Log ERROR/CRITICAL cho máy được chọn.')}</p>
+          ) : (
+            <>
+              <div className={tw('table-scroll')}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('THỜI ĐIỂM NHẬN')}</th>
+                      <th>{t('MÁY CHỦ')}</th>
+                      <th>{t('DỊCH VỤ')}</th>
+                      <th>{t('MỨC ĐỘ')}</th>
+                      <th>{t('NỘI DUNG')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logPage.items.map((log) => (
+                      <tr key={log.id}>
+                        <td>{formatDate(log.receivedAt, language)}</td>
+                        <td>{log.hostname || '—'}</td>
+                        <td>{log.service || '—'}</td>
+                        <td>{log.level}</td>
+                        <td>{log.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {logPage.total > logPage.limit && (
+                <div className={tw('log-pagination')}>
+                  <span>{t('Trang')} {logPageNumber} {t('trên')} {Math.ceil(logPage.total / logPage.limit)}</span>
+                  <div className={tw('log-filter-actions')}>
+                    <button
+                      className={tw('button button-secondary')}
+                      type="button"
+                      disabled={logPageNumber <= 1}
+                      onClick={() => setLogPageNumber((value) => Math.max(1, value - 1))}
+                    >
+                      <ChevronLeft size={14} /> {t('Trang trước')}
+                    </button>
+                    <button
+                      className={tw('button button-secondary')}
+                      type="button"
+                      disabled={logPageNumber >= Math.ceil(logPage.total / logPage.limit)}
+                      onClick={() => setLogPageNumber((value) => Math.min(
+                        Math.ceil(logPage.total / logPage.limit),
+                        value + 1,
+                      ))}
+                    >
+                      {t('Trang sau')} <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
       <section className={tw('panel table-panel')}>
         <PanelHeading
-          title={t('Nhật ký Log')}
-          subtitle={`${total.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')} ${t('bản ghi')}`}
+          title={t('Thông báo sự cố')}
+          subtitle={t(isAdmin
+            ? 'Tóm tắt nguyên nhân, dấu hiệu và hướng xử lý từ dữ liệu phân tích Log. Tự cập nhật mỗi 5 giây.'
+            : 'Chỉ hiển thị sự cố ERROR/CRITICAL từ website được Admin gán cho bạn. Tự cập nhật mỗi 5 giây.')}
         />
         {logsError ? (
           <div className={tw('inline-error')} role="alert">{logsError}</div>
         ) : loading ? (
           <LoadingRow />
-        ) : items.length === 0 ? (
-          <div className={tw('empty-state table-empty')}>
-            <h3>{t('Không có Log phù hợp')}</h3>
-            <p>{t('Thử thay đổi bộ lọc hoặc chờ Agent gửi Log mới.')}</p>
-          </div>
         ) : (
-          <>
-            <div className={tw('table-scroll')}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t('THỜI ĐIỂM NHẬN')}</th>
-                    <th>{t('AGENT')}</th>
-                    <th>{t('MÁY CHỦ')}</th>
-                    <th>{t('NGUỒN')}</th>
-                    <th>{t('MỨC ĐỘ')}</th>
-                    <th>{t('DỊCH VỤ')}</th>
-                    <th>{t('NỘI DUNG')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr key={item.eventId}>
-                      <td className={tw('log-timestamp')}>
-                        {formatDate(item.receivedAt, language)}
-                        <small className={tw('log-event-time')}>{t('Thời điểm máy ghi')}: {formatDate(item.timestamp, language)}</small>
-                      </td>
-                      <td>
-                        <strong>{agentNames.get(item.agentId) ?? item.agentId}</strong>
-                        <small className={tw('log-agent-id')}>{item.agentId}</small>
-                      </td>
-                      <td>{item.hostname || '—'}</td>
-                      <td>{t(item.source === 'system' ? 'Hệ thống' : 'Ứng dụng')}</td>
-                      <td><span className={tw(levelStyles[item.level])}>{item.level}</span></td>
-                      <td>{item.service || '—'}</td>
-                      <td className={tw('log-message')}>{item.message}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className={tw('system-incident-content')}>
+            <div className={tw('incident-summary-grid')}>
+              <IncidentCountCard label={t('Tổng sự cố')} value={incidents.length} variant="total" />
+              <IncidentCountCard label="Critical" value={criticalCount} variant="critical" />
+              <IncidentCountCard label="Error" value={errorCount} variant="error" />
             </div>
-            <div className={tw('log-pagination')}>
-              <span>
-                {t('Trang')} {page} {t('trên')} {totalPages} · {total.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')} {t('bản ghi')}
-              </span>
-              <div className={tw('log-filter-actions')}>
-                <button
-                  className={tw('button button-secondary')}
-                  type="button"
-                  aria-label={t('Trang trước')}
-                  disabled={page <= 1 || loading}
-                  onClick={() => setPage((value) => Math.max(1, value - 1))}
-                >
-                  <ChevronLeft size={14} /> {t('Trang trước')}
-                </button>
-                <button
-                  className={tw('button button-secondary')}
-                  type="button"
-                  aria-label={t('Trang sau')}
-                  disabled={page >= totalPages || loading}
-                  onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
-                >
-                  {t('Trang sau')} <ChevronRight size={14} />
-                </button>
+            {incidents.length === 0 ? (
+              <div className={tw('empty-state table-empty')}>
+                <h3>{t('Không có sự cố từ Log')}</h3>
+                <p>{t('Chưa có sự cố phù hợp với bộ lọc. Khi Analysis Server phát hiện sự cố, nguyên nhân và hướng xử lý sẽ hiển thị tại đây.')}</p>
               </div>
-            </div>
-          </>
+            ) : (
+              <div className={tw('system-incident-list')} key={incidentPage}>
+                {visibleIncidents.map((incident) => (
+                  <SystemIncidentCard key={incident.id} incident={incident} agentName={agentNames.get(incident.agentId)} />
+                ))}
+              </div>
+            )}
+            {incidents.length > incidentPageSize && (
+              <div className={tw('log-pagination')}>
+                <span>
+                  {t('Trang')} {incidentPage} {t('trên')} {totalIncidentPages} · {incidents.length.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')} {t('bản ghi')}
+                </span>
+                <div className={tw('log-filter-actions')}>
+                  <button
+                    className={tw('button button-secondary')}
+                    type="button"
+                    aria-label={t('Trang trước')}
+                    disabled={incidentPage <= 1}
+                    onClick={() => setIncidentPage((value) => Math.max(1, value - 1))}
+                  >
+                    <ChevronLeft size={14} /> {t('Trang trước')}
+                  </button>
+                  <button
+                    className={tw('button button-secondary')}
+                    type="button"
+                    aria-label={t('Trang sau')}
+                    disabled={incidentPage >= totalIncidentPages}
+                    onClick={() => setIncidentPage((value) => Math.min(totalIncidentPages, value + 1))}
+                  >
+                    {t('Trang sau')} <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+            <p className={tw('incident-disclaimer')}>{t('Nguyên nhân và hướng xử lý phụ thuộc vào dữ liệu do Analysis Server gửi.')}</p>
+          </div>
         )}
       </section>
     </>
   );
+}
+
+function IncidentCountCard({
+  label,
+  value,
+  variant,
+}: {
+  label: string;
+  value: number;
+  variant: 'total' | 'critical' | 'error';
+}) {
+  return (
+    <div className={tw(`incident-summary-card incident-summary-${variant}`)}>
+      <span>{label}</span>
+      <strong>{value.toLocaleString()}</strong>
+    </div>
+  );
+}
+
+function SystemIncidentCard({ incident, agentName }: { incident: SystemIncident; agentName?: string }) {
+  const { t, language } = useLanguage();
+  const severity = incident.severity.toUpperCase();
+  const evidence = incident.evidence.map((item) => formatEvidence(item, language)).filter((item): item is string => Boolean(item));
+  const title = incident.title || incident.service || t('Sự cố Log');
+
+  return (
+    <article className={tw(`system-incident-card system-incident-${severity === 'CRITICAL' ? 'critical' : 'error'}`)}>
+      <div className={tw('system-incident-heading')}>
+        <div className={tw('system-incident-title')}>
+          <AlertTriangle size={15} aria-hidden="true" />
+          <h3>{title}</h3>
+        </div>
+        <span className={tw(`system-incident-severity system-incident-severity-${severity === 'CRITICAL' ? 'critical' : 'error'}`)}>
+          {severity}
+        </span>
+      </div>
+      <p className={tw('system-incident-meta')}>
+        {agentName || incident.hostname || incident.agentId}
+        {incident.service && ` · ${incident.service}`}
+        {` · ${incident.occurrences} ${t('lần xuất hiện')}`}
+      </p>
+      <div className={tw('system-incident-details')}>
+        <p><strong>{t('Nguyên nhân')}:</strong> {incident.rootCause || t('Chưa có thông tin nguyên nhân.')}</p>
+        <p><strong>{t('Dấu hiệu')}:</strong></p>
+        {evidence.length > 0 ? (
+          <ul>{evidence.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul>
+        ) : (
+          <p>{t('Chưa có dấu hiệu chi tiết.')}</p>
+        )}
+        <p><strong>{t('Đề xuất xử lý')}:</strong></p>
+        {incident.recommendations.length > 0 ? (
+          <ul>{incident.recommendations.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul>
+        ) : (
+          <p>{t('Chưa có hướng xử lý được Analysis Server cung cấp.')}</p>
+        )}
+      </div>
+      <div className={tw('system-incident-footer')}>
+        <span>{t(incident.status)} · {formatDate(incident.lastSeenAt, language)}</span>
+      </div>
+    </article>
+  );
+}
+
+function formatEvidence(value: unknown, language: 'vi' | 'en' = 'vi'): string | null {
+  if (typeof value === 'string') return value.trim() || null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+
+  const evidence = value as Record<string, unknown>;
+  if (typeof evidence.message === 'string' && evidence.message.trim()) return evidence.message.trim();
+  if (typeof evidence.description === 'string' && evidence.description.trim()) return evidence.description.trim();
+  if (typeof evidence.signal === 'string' && evidence.signal.trim()) return evidence.signal.trim();
+  if (typeof evidence.detail === 'string' && evidence.detail.trim()) return evidence.detail.trim();
+
+  if (typeof evidence.observedAt === 'string') {
+    const observedAt = new Date(evidence.observedAt);
+    if (Number.isFinite(observedAt.getTime())) {
+      const timeout = typeof evidence.timeoutSeconds === 'number'
+        ? ` (${language === 'vi' ? 'thời gian chờ' : 'timeout'} ${evidence.timeoutSeconds}${language === 'vi' ? ' giây' : ' seconds'})`
+        : '';
+      const lastHeartbeat = typeof evidence.lastHeartbeatAt === 'string'
+        ? `; ${language === 'vi' ? 'heartbeat cuối' : 'last heartbeat'}: ${formatDate(evidence.lastHeartbeatAt, language)}`
+        : evidence.lastHeartbeatAt === null
+          ? `; ${language === 'vi' ? 'Agent chưa từng gửi heartbeat lên server' : 'Agent has never sent a heartbeat to the server'}`
+          : '';
+      return `${language === 'vi' ? 'Thời điểm phát hiện' : 'Detected at'}: ${formatDate(evidence.observedAt, language)}${timeout}${lastHeartbeat}`;
+    }
+  }
+
+  if (evidence.lastHeartbeatAt === null) {
+    return 'Agent chưa từng gửi heartbeat lên server.';
+  }
+
+  for (const key of ['message', 'description', 'signal', 'detail']) {
+    if (typeof evidence[key] === 'string' && evidence[key].trim()) return evidence[key].trim();
+  }
+  if (typeof evidence.metric === 'string') {
+    const reading = typeof evidence.value === 'number' || typeof evidence.value === 'string'
+      ? `: ${evidence.value}${typeof evidence.value === 'number' ? '%' : ''}`
+      : '';
+    const threshold = typeof evidence.threshold === 'number' || typeof evidence.threshold === 'string'
+      ? ` (ngưỡng ${evidence.threshold}${typeof evidence.threshold === 'number' ? '%' : ''})`
+      : '';
+    return `${evidence.metric}${reading}${threshold}`;
+  }
+  return null;
 }

@@ -35,7 +35,8 @@ export function MonitorDialog({
   const [slowThresholdMs, setSlowThresholdMs] = useState(monitor?.slowThresholdMs ?? 1000);
   const [ownerId, setOwnerId] = useState(monitor?.ownerId ?? '');
   const [agentId, setAgentId] = useState('');
-  const [agentIntervalSeconds, setAgentIntervalSeconds] = useState(30);
+  const [agentIpAddress, setAgentIpAddress] = useState('');
+  const [agentIntervalSeconds, setAgentIntervalSeconds] = useState(180);
   const [createdAgent, setCreatedAgent] = useState<CreatedMonitoringAgent | null>(null);
   const [agentApiUrl, setAgentApiUrl] = useState(window.location.origin);
   const agentApiUrlIsHttps = (() => {
@@ -53,6 +54,7 @@ export function MonitorDialog({
         const created = await onCreateAgent({
           name: name.trim(),
           agentId: agentId.trim(),
+          ipAddress: agentIpAddress.trim(),
           intervalSeconds: agentIntervalSeconds,
         });
         setCreatedAgent(created);
@@ -97,10 +99,22 @@ export function MonitorDialog({
             <small>{t('Agent chỉ gửi dữ liệu tới backend HTTPS có chứng chỉ hợp lệ. Nếu dashboard không dùng địa chỉ backend này, hãy thay bằng URL HTTPS mà máy LAN truy cập được.')}</small>
             {!agentApiUrlIsHttps && <small role="alert">{t('URL backend phải bắt đầu bằng HTTPS để Agent chấp nhận kết nối.')}</small>}
             <pre className={tw("agent-config")}><code>{`MONITORING_API_URL=${agentApiUrl.trim()}
-MONITORING_AGENT_ID=${createdAgent.id}
+MONITORING_AGENT_ID=${createdAgent.agentId}
 MONITORING_AGENT_TOKEN=${createdAgent.credentials.monitoring_token}
 MONITORING_INTERVAL_SECONDS=${agentIntervalSeconds}`}</code></pre>
-            <p>{t('Lưu các dòng trên thành biến môi trường cho Agent, sau đó chạy npm start. Token chỉ hiển thị lần này; hãy giữ bí mật.')}</p>
+            <p>{t('Lưu các dòng trên thành biến môi trường cho Monitoring Agent, sau đó chạy npm start trong thư mục agent/.')}</p>
+            <p>{t('Cấu hình Log Agent Python riêng bằng JSON sau. Thay server_host bằng địa chỉ của máy backend mà VM có thể truy cập; bật Log Monitoring cho Agent trong trang Nhật ký Log.')}</p>
+            <pre className={tw("agent-config")}><code>{JSON.stringify({
+              agent_id: createdAgent.agentId,
+              log_token: createdAgent.credentials.log_token,
+              auth_url: `${agentApiUrl.trim().replace(/\/+$/, '')}/api/agent/auth`,
+              server_host: 'BACKEND_REACHABLE_IP',
+              server_port: 5001,
+              heartbeat_seconds: 30,
+              collect_seconds: 30,
+              log_paths: ['/var/log/syslog'],
+            }, null, 2)}</code></pre>
+            <p>{t('Hai token chỉ hiển thị lần này; hãy giữ bí mật. Agent ID là mã nhận diện đã đăng ký, không phải ID nội bộ của cơ sở dữ liệu.')}</p>
             <div className={tw("dialog-actions")}>
               <button type="button" className={tw("button button-primary")} onClick={onClose}>{t('Đóng hướng dẫn')}</button>
             </div>
@@ -158,11 +172,15 @@ MONITORING_INTERVAL_SECONDS=${agentIntervalSeconds}`}</code></pre>
                 <small>{t('Có thể nhập IPv4 LAN, ví dụ 192.168.1.25, làm mã Agent duy nhất. Đây chỉ là mã nhận diện; Agent trên máy sẽ chủ động gửi dữ liệu tới backend HTTPS.')}</small>
               </label>
               <label>
+                {t('Địa chỉ IPv4 LAN')}
+                <input required type="text" inputMode="decimal" maxLength={15} pattern="[0-9]{1,3}(\.[0-9]{1,3}){3}" placeholder="192.168.1.25" value={agentIpAddress} onChange={(event) => setAgentIpAddress(event.target.value)} />
+                <small>{t('Nhập IP LAN thật của máy. Chỉ Agent có IP nằm trong MONITOR_LOCAL_IP_ALLOWLIST mới có thể được gán quyền xem Log.')}</small>
+              </label>
+              <label>
                 {t('Tần suất gửi chỉ số')}
                 <select value={agentIntervalSeconds} onChange={(event) => setAgentIntervalSeconds(Number(event.target.value))}>
-                  <option value={15}>{t('Mỗi 15 giây')}</option>
-                  <option value={30}>{t('Mỗi 30 giây')}</option>
                   <option value={60}>{t('Mỗi 1 phút')}</option>
+                  <option value={180}>{t('Mỗi 3 phút')}</option>
                   <option value={300}>{t('Mỗi 5 phút')}</option>
                 </select>
               </label>

@@ -24,9 +24,9 @@ Do not use the application to overload or disrupt services, perform unauthorized
 
 ### 5. Check Results and Notifications
 
-Check results reflect data collected at the time of each check and may be affected by networks, DNS, website configuration, servers, and third-party services. Reports, alerts, and automated analyses are provided for reference only. They do not guarantee that a website will always be available and do not replace your own monitoring or professional assessment.
+Check results reflect data collected at the time of each check and may be affected by networks, DNS, website configuration, servers, and third-party services. Reports, alerts, and built-in incident guidance are provided for reference only. They do not guarantee that a website will always be available and do not replace your own monitoring or professional assessment.
 
-Email alerts and AI analysis operate only when configured and depend on the relevant providers. Notifications may be delayed, filtered as spam, or not delivered. Do not rely on them as the sole channel for situations requiring an urgent response.
+Email alerts operate only when configured and depend on the relevant providers. Notifications may be delayed, filtered as spam, or not delivered. Do not rely on them as the sole channel for situations requiring an urgent response.
 
 ### 6. Data and Ownership
 
@@ -81,7 +81,7 @@ The application uses measures appropriate to its current configuration, such as 
 The application does not sell personal information. Information may be processed by providers necessary to deliver features configured by the operator:
 
 - An SMTP email provider may receive email addresses and the information needed to send password reset codes or alerts.
-- If AI analysis through Groq is enabled, analysis data may include the hostname, status, HTTP code, error, latency, timestamp, and relevant check history. The application does not send the full URL or query string in these analysis requests.
+- Incident guidance and its Vietnamese/English text are generated locally from built-in rules; this feature does not send monitoring data to an external AI provider.
 - Administrators may view and manage accounts, websites, and related data according to their administrative permissions. Users may only view websites assigned to their accounts.
 
 Providers' processing is also subject to their own terms and policies. Information may also be disclosed in response to lawful requests from competent authorities.

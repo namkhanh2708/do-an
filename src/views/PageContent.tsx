@@ -25,7 +25,7 @@ export default function PageContent(props: PageContentProps) {
     case 'reports':
       return <ReportsPage {...props} />;
     case 'logs':
-      return props.isAdmin ? <LogsPage /> : null;
+      return <LogsPage isAdmin={props.isAdmin} />;
     case 'users':
       return <UsersPage {...props} />;
   }

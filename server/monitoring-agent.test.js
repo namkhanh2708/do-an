@@ -97,3 +97,19 @@ test('agent updates trim editable values and validate the interval and identity'
     intervalSeconds: 301,
   }), /Tên máy/);
 });
+
+test('agent updates accept only supported local IPv4 addresses', () => {
+  assert.equal(validateAgentUpdate({
+    name: 'Server',
+    agentId: 'server-1',
+    intervalSeconds: 60,
+    ipAddress: ' 192.168.1.25 ',
+    ownerId: 'user-1',
+  }).ipAddress, '192.168.1.25');
+  assert.throws(() => validateAgentUpdate({
+    name: 'Server',
+    agentId: 'server-1',
+    intervalSeconds: 60,
+    ipAddress: '8.8.8.8',
+  }), /IP LAN/);
+});

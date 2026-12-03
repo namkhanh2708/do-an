@@ -119,6 +119,75 @@ export async function collectMetrics(configuration, {
   };
 }
 
+function getAgentEndpoint(apiUrl, endpoint) {
+  const url = new URL(apiUrl);
+  url.pathname = url.pathname.replace(/\/agent\/metrics\/?$/, `/agent/${endpoint}`);
+  return url;
+}
+
+export async function checkLocalTarget(target, {
+  fetchRequest = fetch,
+  now = () => Date.now(),
+} = {}) {
+  const startedAt = now();
+  let url;
+  try {
+    url = new URL(target.url);
+  } catch {
+    return {
+      targetId: target.id,
+      checkedAt: new Date(startedAt).toISOString(),
+      responseTimeMs: 0,
+      httpStatus: null,
+      error: 'Agent nhận URL không hợp lệ.',
+    };
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    return {
+      targetId: target.id,
+      checkedAt: new Date(startedAt).toISOString(),
+      responseTimeMs: 0,
+      httpStatus: null,
+      error: 'Agent chỉ kiểm tra URL HTTP/HTTPS không chứa thông tin đăng nhập.',
+    };
+  }
+
+  try {
+    let response;
+    let targetUrl = url;
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      response = await fetchRequest(targetUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { 'user-agent': 'WebsiteReliabilityDashboardAgent/1.0', range: 'bytes=0-0' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.status < 300 || response.status >= 400 || !response.headers.get('location')) break;
+      if (redirects === 5) throw new Error('Website chuyển hướng quá 5 lần.');
+      const nextUrl = new URL(response.headers.get('location'), targetUrl);
+      if (nextUrl.origin !== url.origin) throw new Error('Agent từ chối chuyển hướng HTTP sang origin khác.');
+      await response.body?.cancel();
+      targetUrl = nextUrl;
+    }
+    await response.body?.cancel();
+    return {
+      targetId: target.id,
+      checkedAt: new Date(now()).toISOString(),
+      responseTimeMs: Math.max(0, now() - startedAt),
+      httpStatus: response.status,
+      error: '',
+    };
+  } catch (error) {
+    return {
+      targetId: target.id,
+      checkedAt: new Date(now()).toISOString(),
+      responseTimeMs: Math.max(0, now() - startedAt),
+      httpStatus: null,
+      error: error.message || 'Không thể kết nối website local.',
+    };
+  }
+}
+
 export async function runAgent(configuration, {
   collect = collectMetrics,
   send = fetch,
@@ -133,6 +202,7 @@ export async function runAgent(configuration, {
     : new URL(configuration.apiUrl);
   let accessToken = '';
   let accessTokenExpiresAt = 0;
+  const lastTargetChecks = new Map();
 
   while (!shouldStop()) {
     try {
@@ -160,6 +230,39 @@ export async function runAgent(configuration, {
         throw new Error(`Backend trả về HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       }
       log(`[agent] Đã gửi metrics lúc ${metrics.sampledAt}.`);
+      try {
+        const targetsUrl = getAgentEndpoint(endpoint, 'targets');
+        const targetsResponse = await send(targetsUrl, {
+          headers: { authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!targetsResponse.ok) throw new Error(`Backend trả về HTTP ${targetsResponse.status} khi lấy danh sách HTTP Check.`);
+        const targetResult = await targetsResponse.json();
+        if (!Array.isArray(targetResult.targets)) throw new Error('Backend trả danh sách Agent HTTP Check không hợp lệ.');
+        const now = Date.now();
+        const dueTargets = targetResult.targets.filter((target) =>
+          typeof target.id === 'string' && typeof target.url === 'string' &&
+          now - (lastTargetChecks.get(target.id) ?? 0) >= Math.max(15, target.intervalSeconds || 60) * 1000);
+        for (const target of dueTargets) {
+          lastTargetChecks.set(target.id, now);
+          const result = await checkLocalTarget(target, { fetchRequest: send });
+          const checkResponse = await send(getAgentEndpoint(endpoint, 'http-checks'), {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${accessToken}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ checks: [result] }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!checkResponse.ok) {
+            const detail = await checkResponse.text();
+            throw new Error(`Backend từ chối HTTP Check (HTTP ${checkResponse.status})${detail ? `: ${detail}` : ''}`);
+          }
+        }
+      } catch (error) {
+        errorLog(`[agent] Không thể thực hiện HTTP Check local: ${error.message}`);
+      }
     } catch (error) {
       errorLog(`[agent] Gửi metrics thất bại: ${error.message}`);
     }

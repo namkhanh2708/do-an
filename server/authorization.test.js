@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canViewMonitor, isAdmin, visibleMonitors } from './authorization.js';
+import {
+  allowedErrorLogSeverities,
+  canViewMonitor,
+  isAdmin,
+  userAssignedMonitorIds,
+  visibleMonitors,
+} from './authorization.js';
 
 const admin = { id: 'admin-id', role: 'admin' };
 const firstUser = { id: 'user-one', role: 'user' };
@@ -27,4 +33,15 @@ test('monitor access fails closed for unassigned monitors and missing users', ()
   assert.equal(canViewMonitor(firstUser, monitors[2]), false);
   assert.equal(canViewMonitor(null, monitors[0]), false);
   assert.equal(canViewMonitor(firstUser, null), false);
+});
+
+test('error report target scope contains only the requesting user assigned monitors', () => {
+  assert.deepEqual(userAssignedMonitorIds(firstUser, monitors), ['site-one']);
+  assert.deepEqual(userAssignedMonitorIds(secondUser, monitors), ['site-two']);
+  assert.equal(userAssignedMonitorIds(admin, monitors), null);
+});
+
+test('Users can view only ERROR and CRITICAL log severities', () => {
+  assert.deepEqual(allowedErrorLogSeverities(firstUser), ['ERROR', 'CRITICAL']);
+  assert.equal(allowedErrorLogSeverities(admin), null);
 });

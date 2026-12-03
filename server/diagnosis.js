@@ -4,6 +4,26 @@ function describeStatus(status) {
   return 'UP';
 }
 
+const httpStatusDescriptions = {
+  400: 'Yêu cầu không hợp lệ',
+  401: 'Chưa xác thực',
+  403: 'Bị từ chối truy cập',
+  404: 'Không tìm thấy',
+  408: 'Hết thời gian chờ yêu cầu',
+  429: 'Quá nhiều yêu cầu',
+  500: 'Lỗi máy chủ nội bộ',
+  501: 'Chưa hỗ trợ chức năng',
+  502: 'Lỗi cổng kết nối',
+  503: 'Dịch vụ không khả dụng',
+  504: 'Cổng kết nối hết thời gian chờ',
+};
+
+export function formatHttpStatus(status) {
+  if (!Number.isInteger(status)) return null;
+  const description = httpStatusDescriptions[status];
+  return description ? `HTTP ${status} — ${description}` : `HTTP ${status}`;
+}
+
 export function collectEvidence(check, recentChecks, slowThresholdMs) {
   const evidence = [];
 
@@ -44,6 +64,15 @@ export function diagnoseCheck(check, recentChecks, slowThresholdMs) {
   } else if (check.error?.includes('chuyển hướng quá 5 lần')) {
     causes.push('Website có thể đang tạo chuỗi chuyển hướng quá dài hoặc vòng lặp chuyển hướng.');
     actions.push('Kiểm tra chuỗi chuyển hướng HTTP và cấu hình canonical URL, HTTPS hoặc proxy.');
+  } else if (check.httpStatus === 400) {
+    causes.push('Máy chủ đã trả về HTTP 400; yêu cầu giám sát không được chấp nhận.');
+    actions.push('Kiểm tra URL giám sát và các yêu cầu bắt buộc mà máy chủ cần để truy cập endpoint.');
+  } else if (check.httpStatus === 408) {
+    causes.push('Máy chủ đã trả về HTTP 408, cho biết yêu cầu hết thời gian chờ theo phản hồi HTTP.');
+    actions.push('Kiểm tra cấu hình timeout của máy chủ và các dịch vụ nhận yêu cầu.');
+  } else if (check.httpStatus === 501) {
+    causes.push('Máy chủ đã trả về HTTP 501, cho biết chức năng được yêu cầu chưa được hỗ trợ.');
+    actions.push('Kiểm tra endpoint và các phương thức HTTP được máy chủ hỗ trợ.');
   } else if (check.httpStatus === 500) {
     causes.push('Ứng dụng hoặc máy chủ có thể gặp lỗi khi xử lý yêu cầu.');
     actions.push('Kiểm tra application log và stack trace tại thời điểm phát sinh lỗi.');

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,12 +8,10 @@ import {
   HelpCircle,
   LoaderCircle,
   Server,
-  Sparkles,
   WifiOff,
   Wrench,
 } from 'lucide-react';
 import type { Diagnosis, Incident } from '../types/monitor';
-import { translateDiagnosis } from '../api/diagnosis';
 import { formatDate, formatDuration } from '../utils/format';
 import { useLanguage } from '../i18n';
 
@@ -42,94 +40,34 @@ export function DiagnosisPanel({
   compact?: boolean;
 }) {
   const { t, language } = useLanguage();
-  const panelRef = useRef<HTMLElement>(null);
-  const [isVisible, setIsVisible] = useState(false);
-  const [translatedDiagnosis, setTranslatedDiagnosis] = useState<Awaited<ReturnType<typeof translateDiagnosis>> | null>(null);
-  const [translationError, setTranslationError] = useState(false);
-  const [translationAttempt, setTranslationAttempt] = useState(0);
-
-  useEffect(() => {
-    if (language !== 'en' || !diagnosis || isVisible || !panelRef.current) return;
-    if (!('IntersectionObserver' in window)) {
-      setIsVisible(true);
-      return;
+  const hasLegacyAiDiagnosis = diagnosis && 'source' in diagnosis &&
+    typeof diagnosis.source === 'string' && diagnosis.source.startsWith('ai');
+  const diagnosisContent = diagnosis && !hasLegacyAiDiagnosis && language === 'en'
+    ? {
+      ...diagnosis,
+      evidence: diagnosis.evidence.map(t),
+      possibleCauses: diagnosis.possibleCauses.map(t),
+      recommendedActions: diagnosis.recommendedActions.map(t),
+      confidenceNote: t(diagnosis.confidenceNote),
     }
-
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setIsVisible(true);
-        observer.disconnect();
-      }
-    }, { rootMargin: '200px' });
-    observer.observe(panelRef.current);
-    return () => observer.disconnect();
-  }, [diagnosis, isVisible, language]);
-
-  useEffect(() => {
-    if (!diagnosis || language !== 'en' || !isVisible) {
-      setTranslatedDiagnosis(null);
-      setTranslationError(false);
-      return;
-    }
-
-    let cancelled = false;
-    setTranslatedDiagnosis(null);
-    setTranslationError(false);
-    void translateDiagnosis(diagnosis)
-      .then((translation) => {
-        if (!cancelled) setTranslatedDiagnosis(translation);
-      })
-      .catch(() => {
-        if (!cancelled) setTranslationError(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [diagnosis, isVisible, language, translationAttempt]);
-
-  const displayedDiagnosis = language === 'en' ? translatedDiagnosis : diagnosis;
-  const diagnosisContent = displayedDiagnosis ?? diagnosis;
+    : diagnosis;
   return (
     <section
-      ref={panelRef}
       className={tw(`diagnosis-panel ${compact ? 'diagnosis-panel-compact' : ''}`)}
-      aria-label={t('Phân tích dấu hiệu sự cố')}
+      aria-label={t('Hướng dẫn hệ thống')}
     >
       <div className={tw("diagnosis-title-bar")}>
         <div className={tw("diagnosis-title-group")}>
-          <Sparkles size={14} className={tw("diagnosis-sparkle-icon")} />
-          <h3>{t('Phân tích nguyên nhân sự cố · Incident Diagnosis')}</h3>
+          <Server size={14} className={tw("diagnosis-system-icon")} />
+          <h3>{t('Hướng dẫn hệ thống')}</h3>
         </div>
-        <span className={tw("diagnosis-badge")}>
-          {diagnosis?.source === 'ai'
-            ? t('Phân tích AI')
-            : diagnosis?.source === 'ai-pending'
-              ? t('Đang chờ AI')
-              : diagnosis?.source === 'ai-unavailable'
-                ? t('AI chưa phân tích được')
-                : t('Chẩn đoán tự động')}
-        </span>
+        <span className={tw("diagnosis-badge")}>{t('Quy tắc hệ thống')}</span>
       </div>
 
-      {!diagnosis ? (
+      {!diagnosis || hasLegacyAiDiagnosis ? (
         <div className={tw("diagnosis-empty-box")}>
           <AlertCircle size={15} />
-          <p>{t('Chưa có dữ liệu chẩn đoán chi tiết cho lần kiểm tra này.')}</p>
-        </div>
-      ) : language === 'en' && !displayedDiagnosis ? (
-        <div className={tw('diagnosis-translation-state')} role={translationError ? 'alert' : 'status'}>
-          {translationError ? (
-            <>
-              <p>{t('Không thể dịch phân tích sự cố sang tiếng Anh.')}</p>
-              <button type="button" className={tw('diagnosis-translation-retry')} onClick={() => setTranslationAttempt((attempt) => attempt + 1)}>
-                {t('Thử dịch lại')}
-              </button>
-            </>
-          ) : isVisible ? (
-            <><LoaderCircle size={14} className={tw('spin')} /> {t('Đang dịch phân tích sự cố…')}</>
-          ) : (
-            t('Cuộn đến đây để dịch phân tích sự cố.')
-          )}
+          <p>{t('Chưa có hướng dẫn hệ thống cho lần kiểm tra này.')}</p>
         </div>
       ) : !diagnosisContent ? null : (
         <div className={tw(compact ? "diagnosis-grid-compact" : "diagnosis-grid")}>
@@ -137,7 +75,7 @@ export function DiagnosisPanel({
           <div className={tw("diagnosis-box")}>
             <div className={tw("diagnosis-box-header")}>
               <Eye size={13} className={tw("text-[#61a8ff] shrink-0")} />
-              <h4>{t('Dấu hiệu đã quan sát · Evidence')}</h4>
+              <h4>{t('Dấu hiệu đã ghi nhận')}</h4>
             </div>
             <ul className={tw("diagnosis-list")}>
               {diagnosisContent.evidence.map((item, index) => (
@@ -150,11 +88,7 @@ export function DiagnosisPanel({
           <div className={tw("diagnosis-box")}>
             <div className={tw("diagnosis-box-header")}>
               <HelpCircle size={13} className={tw("text-[#f3c24f] shrink-0")} />
-              <h4>
-                {diagnosis.source === 'ai-unavailable' || diagnosis.source === 'ai-pending'
-                  ? t('Trạng thái phân tích AI')
-                  : t('Nguyên nhân có thể · Suspected')}
-              </h4>
+              <h4>{t('Nguyên nhân có thể')}</h4>
             </div>
             {diagnosisContent.possibleCauses.length > 0 && (
               <ul className={tw("diagnosis-list")}>
@@ -172,7 +106,7 @@ export function DiagnosisPanel({
           {diagnosisContent.recommendedActions.length > 0 && <div className={tw("diagnosis-box")}>
             <div className={tw("diagnosis-box-header")}>
               <Wrench size={13} className={tw("text-[#45cf91] shrink-0")} />
-              <h4>{t('Hướng xử lý đề xuất · Actions')}</h4>
+              <h4>{t('Hướng xử lý')}</h4>
             </div>
             <ol className={tw("diagnosis-ordered-list")}>
               {diagnosisContent.recommendedActions.map((item, index) => (
@@ -322,11 +256,9 @@ const tailwindClasses: Record<string, string> = {
   'diagnosis-panel-compact': 'mt-2.5 p-3 text-[10px]',
   'diagnosis-title-bar': 'flex items-center justify-between gap-3 border-b border-[#28374a] pb-2.5 mb-3 max-[640px]:flex-col max-[640px]:items-start max-[640px]:gap-1.5',
   'diagnosis-title-group': 'flex items-center gap-2 [&_h3]:m-0 [&_h3]:text-[12px] [&_h3]:font-semibold [&_h3]:text-[#e2eaf4]',
-  'diagnosis-sparkle-icon': 'text-[#61a8ff] shrink-0',
+  'diagnosis-system-icon': 'text-[#61a8ff] shrink-0',
   'diagnosis-badge': 'rounded-full bg-[#1e2f46] border border-[#354862] px-2.5 py-0.5 font-mono text-[9px] text-[#9bb0c7]',
   'diagnosis-empty-box': 'flex items-center gap-2 py-2 text-[11px] text-[#8fa0b5] [&_svg]:text-[#61a8ff] [&_p]:m-0',
-  'diagnosis-translation-state': 'flex min-h-20 items-center justify-center gap-2 py-5 text-[11px] text-[#9bb0c7] [&_p]:m-0',
-  'diagnosis-translation-retry': 'rounded-md border border-[#354862] bg-[#1e2f46] px-3 py-1.5 text-[10px] font-semibold text-[#dce5f1] hover:bg-[#29394d]',
   'diagnosis-grid': 'grid grid-cols-1 min-[850px]:grid-cols-3 gap-3.5',
   'diagnosis-grid-compact': 'grid grid-cols-1 gap-2.5',
   'diagnosis-box': 'flex flex-col rounded-lg border border-[#2b3a4e] bg-[#172538] p-3 text-[11px] leading-relaxed text-[#c3d0df]',

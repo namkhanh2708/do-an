@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertMonitorRedirectAllowed, isAllowedLocalIPv4, isLocalMonitorUrl } from './monitor-url-policy.js';
+import {
+  assertMonitorRedirectAllowed,
+  isAllowedLocalIPv4,
+  isAllowedLocalIPv4ByAllowlist,
+  isAllowlistedLocalMonitor,
+  isLocalMonitorUrl,
+} from './monitor-url-policy.js';
 
 test('allows loopback, RFC1918 and Tailscale IPv4 addresses for local monitoring', () => {
   for (const address of ['127.0.0.1', '10.0.0.5', '100.64.0.1', '100.127.255.254', '172.16.0.1', '172.31.255.254', '192.168.1.20']) {
@@ -14,6 +20,35 @@ test('rejects non-private and special-use IPv4 addresses for local monitoring', 
     assert.equal(isAllowedLocalIPv4(address), false, address);
   }
   assert.equal(isLocalMonitorUrl(new URL('http://169.254.169.254')), false);
+});
+
+test('requires local IPv4 targets to match the configured allowlist', () => {
+  const allowlist = ['192.168.1.0/24', '10.20.30.40'];
+  assert.equal(isAllowedLocalIPv4ByAllowlist('192.168.1.25', allowlist), true);
+  assert.equal(isAllowedLocalIPv4ByAllowlist('192.168.2.25', allowlist), false);
+  assert.equal(isAllowedLocalIPv4ByAllowlist('10.20.30.40', allowlist), true);
+  assert.equal(isAllowedLocalIPv4ByAllowlist('10.20.30.41', allowlist), false);
+  assert.equal(isAllowedLocalIPv4ByAllowlist('8.8.8.8', allowlist), false);
+});
+
+test('allows log access only to local monitors with IPs inside the configured allowlist', () => {
+  const allowlist = ['192.168.10.0/24'];
+  assert.equal(isAllowlistedLocalMonitor({
+    targetType: 'LOCAL_HOST',
+    ipAddress: '192.168.10.23',
+  }, allowlist), true);
+  assert.equal(isAllowlistedLocalMonitor({
+    targetType: 'LOCAL_WEBSITE',
+    url: 'http://192.168.10.24:8080',
+  }, allowlist), true);
+  assert.equal(isAllowlistedLocalMonitor({
+    targetType: 'LOCAL_HOST',
+    ipAddress: '192.168.11.23',
+  }, allowlist), false);
+  assert.equal(isAllowlistedLocalMonitor({
+    targetType: 'PUBLIC_WEBSITE',
+    ipAddress: '192.168.10.23',
+  }, allowlist), false);
 });
 
 test('limits local redirects to the original host and port', () => {

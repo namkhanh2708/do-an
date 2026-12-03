@@ -1,6 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diagnoseCheck } from './diagnosis.js';
+import { diagnoseCheck, formatHttpStatus } from './diagnosis.js';
+
+test('HTTP error notifications use fixed Vietnamese status descriptions', () => {
+  assert.equal(formatHttpStatus(404), 'HTTP 404 — Không tìm thấy');
+  assert.equal(formatHttpStatus(501), 'HTTP 501 — Chưa hỗ trợ chức năng');
+  assert.equal(formatHttpStatus(599), 'HTTP 599');
+  assert.equal(formatHttpStatus(null), null);
+});
+
+test('HTTP 404 and 501 use prepared system guidance', () => {
+  const notFound = diagnoseCheck({
+    status: 'DOWN',
+    httpStatus: 404,
+    responseTimeMs: 120,
+    error: '',
+  }, [], 1000);
+  const notImplemented = diagnoseCheck({
+    status: 'DOWN',
+    httpStatus: 501,
+    responseTimeMs: 120,
+    error: '',
+  }, [], 1000);
+
+  assert.match(notFound.possibleCauses.join(' '), /URL hoặc endpoint.*không tồn tại/);
+  assert.match(notFound.recommendedActions.join(' '), /URL giám sát/);
+  assert.match(notImplemented.possibleCauses.join(' '), /HTTP 501.*chưa được hỗ trợ/);
+  assert.match(notImplemented.recommendedActions.join(' '), /phương thức HTTP/);
+  assert.equal(notImplemented.source, 'rules');
+});
 
 test('timeout is presented as observed evidence and possible causes', () => {
   const check = {

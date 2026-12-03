@@ -1,9 +1,10 @@
-import type { LogLevel, LogPage, LogSource, MonitoringAgentSummary } from '../types/monitor';
+import type { LogAccessTarget, LogLevel, LogPage, LogSource, MonitoringAgentSummary } from '../types/monitor';
 import { request } from './client';
 
 export interface LogFilters {
   page: number;
   limit: number;
+  targetId?: string;
   agentId?: string;
   agentIds?: string[];
   level?: LogLevel | '';
@@ -14,11 +15,13 @@ export interface LogFilters {
 
 export const logsApi = {
   agents: () => request<MonitoringAgentSummary[]>('/api/agents'),
+  logTargets: () => request<LogAccessTarget[]>('/api/logs/targets'),
   logs: (filters: LogFilters) => {
     const query = new URLSearchParams({
       page: String(filters.page),
       limit: String(filters.limit),
     });
+    if (filters.targetId) query.set('targetId', filters.targetId);
     if (filters.agentId) query.set('agentId', filters.agentId);
     if (filters.agentIds) query.set('agentIds', filters.agentIds.join(','));
     if (filters.level) query.set('level', filters.level);

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, LockKeyhole, Pencil, Plus, Trash2, UnlockKeyhole, Users, X } from 'lucide-react';
-import type { Account, UserRole } from '../types/monitor';
+import { Check, LockKeyhole, Pencil, Plus, Search, Trash2, UnlockKeyhole, Users, X } from 'lucide-react';
+import { api } from '../api';
+import type { Account, LogAccessTarget, Monitor, UserRole } from '../types/monitor';
 import type { UsersPageProps } from './types';
 import { tw } from './tailwind';
 import { useLanguage } from '../i18n';
@@ -25,6 +26,12 @@ export default function UsersPage({
   const [notice, setNotice] = useState('');
   const [assignmentUser, setAssignmentUser] = useState<Account | null>(null);
   const [assignedMonitorIds, setAssignedMonitorIds] = useState<string[]>([]);
+  const [assignedLogAgentIds, setAssignedLogAgentIds] = useState<string[] | null>(null);
+  const [assignmentTab, setAssignmentTab] = useState<'website' | 'logs'>('website');
+  const [assignmentSearch, setAssignmentSearch] = useState('');
+  const [localLogTargets, setLocalLogTargets] = useState<LogAccessTarget[]>([]);
+  const [loadingLocalLogTargets, setLoadingLocalLogTargets] = useState(false);
+  const [localLogTargetsError, setLocalLogTargetsError] = useState('');
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -35,10 +42,32 @@ export default function UsersPage({
   const [editBusy, setEditBusy] = useState(false);
 
   useEffect(() => {
-    if (assignmentUser) {
-      setAssignedMonitorIds(monitors.filter((monitor) => monitor.ownerId === assignmentUser.id).map((monitor) => monitor.id));
-    }
-  }, [assignmentUser, monitors]);
+    if (!assignmentUser) return;
+    let active = true;
+    setLocalLogTargets([]);
+    setAssignedLogAgentIds(null);
+    setLoadingLocalLogTargets(true);
+    setLocalLogTargetsError('');
+    api.logTargets()
+      .then((targets) => {
+        if (active) {
+          setLocalLogTargets(targets);
+          setAssignedLogAgentIds(targets
+            .filter((target) => target.kind === 'agent' && target.ownerId === assignmentUser.id)
+            .map((target) => target.id));
+        }
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setLocalLogTargetsError(reason instanceof Error
+          ? reason.message
+          : 'Không thể tải máy local được phép.');
+      })
+      .finally(() => {
+        if (active) setLoadingLocalLogTargets(false);
+      });
+    return () => { active = false; };
+  }, [assignmentUser]);
 
   async function createAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -99,11 +128,15 @@ export default function UsersPage({
     setError('');
     setNotice('');
     try {
-      await onMonitorAssignmentsChange(assignmentUser.id, assignedMonitorIds);
-      setNotice(`${t('Đã cập nhật website được gán cho')} ${assignmentUser.username}.`);
+      await onMonitorAssignmentsChange(
+        assignmentUser.id,
+        assignedMonitorIds,
+        assignedLogAgentIds ?? undefined,
+      );
+      setNotice(`${t('Đã cập nhật quyền xem cho')} ${assignmentUser.username}.`);
       setAssignmentUser(null);
     } catch (reason) {
-      setError(reason instanceof Error ? t(reason.message) : t('Không thể cập nhật website được gán.'));
+      setError(reason instanceof Error ? t(reason.message) : t('Không thể cập nhật quyền xem.'));
     } finally {
       setAssignmentBusy(false);
     }
@@ -114,6 +147,29 @@ export default function UsersPage({
       ? current.filter((id) => id !== monitorId)
       : [...current, monitorId]);
   }
+
+  function toggleLogAgentAssignment(agentId: string) {
+    setAssignedLogAgentIds((current) => {
+      const currentIds = current ?? [];
+      return currentIds.includes(agentId)
+        ? currentIds.filter((id) => id !== agentId)
+        : [...currentIds, agentId];
+    });
+  }
+
+  const searchTerm = assignmentSearch.trim().toLocaleLowerCase();
+  const matchesAssignmentSearch = (...values: Array<string | undefined>) =>
+    values.some((value) => value?.toLocaleLowerCase().includes(searchTerm));
+  const allWebsiteMonitors = monitors.filter((monitor) => monitor.targetType !== 'LOCAL_HOST');
+  const websiteMonitors = allWebsiteMonitors.filter((monitor) => matchesAssignmentSearch(
+    monitor.name, monitor.url, monitor.ipAddress, monitor.hostname, monitor.agentId, monitor.targetType,
+  ));
+  const filteredLocalLogTargets = localLogTargets.filter((target) => matchesAssignmentSearch(
+    target.name, target.ipAddress, target.hostname, target.agentId,
+    target.kind === 'monitor' ? target.targetType : 'LOG_AGENT',
+  ));
+  const assignmentTargets = assignmentTab === 'website' ? websiteMonitors : filteredLocalLogTargets;
+  const assignmentResultCount = assignmentTargets.length;
 
   async function deleteAccount() {
     if (!deleteTarget) return;
@@ -200,9 +256,20 @@ export default function UsersPage({
                         className={tw('button button-secondary user-action-button')}
                         type="button"
                         disabled={!account.isActive}
-                        onClick={() => setAssignmentUser(account)}
+                        onClick={() => {
+                          setAssignmentSearch('');
+                          setAssignmentTab('website');
+                          setLocalLogTargets([]);
+                          setAssignedLogAgentIds(null);
+                          setLoadingLocalLogTargets(true);
+                          setLocalLogTargetsError('');
+                          setAssignedMonitorIds(monitors
+                            .filter((monitor) => monitor.ownerId === account.id)
+                            .map((monitor) => monitor.id));
+                          setAssignmentUser(account);
+                        }}
                       >
-                        <Users size={14} /> {t('Gán website')}
+                        <Users size={14} /> {t('Gán quyền xem')}
                       </button>
                     )}
                     <button
@@ -265,27 +332,93 @@ export default function UsersPage({
         <div className={tw('assignment-backdrop')} onMouseDown={(event) => event.target === event.currentTarget && !assignmentBusy && setAssignmentUser(null)}>
           <section className={tw('assignment-dialog')} role="dialog" aria-modal="true" aria-labelledby="assignment-dialog-title">
             <div className={tw('assignment-heading')}>
-              <div><h2 id="assignment-dialog-title">{t('Gán website cho')} {assignmentUser.username}</h2><p>{t('User chỉ xem được những website được chọn tại đây.')}</p></div>
+              <div><h2 id="assignment-dialog-title">{t('Gán quyền xem cho')} {assignmentUser.username}</h2><p>{t('Chọn website để xem báo cáo, hoặc Agent/máy local để xem Log ERROR/CRITICAL nếu IP nằm trong allowlist.')}</p></div>
               <button type="button" className={tw('assignment-close')} aria-label={t('Đóng')} disabled={assignmentBusy} onClick={() => setAssignmentUser(null)}><X size={18} /></button>
             </div>
             <form onSubmit={(event) => void saveAssignments(event)}>
+              <label className={tw('assignment-search')}>
+                <Search size={15} aria-hidden="true" />
+                <input
+                  type="search"
+                  autoFocus
+                  aria-label={t('Tìm website hoặc máy local')}
+                  placeholder={t('Tìm theo tên, URL, IP, hostname hoặc Agent ID')}
+                  value={assignmentSearch}
+                  onChange={(event) => setAssignmentSearch(event.target.value)}
+                />
+                <span aria-live="polite">{assignmentResultCount} {t('kết quả')}</span>
+              </label>
+              <div className={tw('assignment-tabs')} role="tablist" aria-label={t('Loại quyền xem')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={assignmentTab === 'website'}
+                  aria-controls="assignment-targets-panel"
+                  className={tw(`assignment-tab ${assignmentTab === 'website' ? 'assignment-tab-active' : ''}`)}
+                  onClick={() => setAssignmentTab('website')}
+                >
+                  {t('Website')} <span>{allWebsiteMonitors.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={assignmentTab === 'logs'}
+                  aria-controls="assignment-targets-panel"
+                  className={tw(`assignment-tab ${assignmentTab === 'logs' ? 'assignment-tab-active' : ''}`)}
+                  onClick={() => setAssignmentTab('logs')}
+                >
+                  {t('Log local')} <span>{localLogTargets.length}</span>
+                </button>
+              </div>
               <div className={tw('assignment-list')}>
-                {monitors.map((monitor) => (
-                  <label key={monitor.id} className={tw('assignment-option')}>
-                    <input
-                      type="checkbox"
-                      checked={assignedMonitorIds.includes(monitor.id)}
-                      onChange={() => toggleMonitorAssignment(monitor.id)}
-                    />
-                    <span>
-                      <strong>{monitor.name}</strong>
-                      <small>{monitor.url}{monitor.ownerId && monitor.ownerId !== assignmentUser.id
-                        ? ` · ${t('Hiện gán cho')} ${accounts.find((account) => account.id === monitor.ownerId)?.username ?? t('User khác')}`
-                        : ''}</small>
-                    </span>
-                  </label>
-                ))}
-                {monitors.length === 0 && <p className={tw('assignment-empty')}>{t('Chưa có website nào để gán.')}</p>}
+                <div id="assignment-targets-panel" role="tabpanel" className={tw('assignment-tab-panel')}>
+                  {assignmentTab === 'website' ? (
+                    websiteMonitors.length > 0 ? websiteMonitors.map((monitor) => (
+                      <AssignmentOption
+                        key={monitor.id}
+                        monitor={monitor}
+                        assignmentUser={assignmentUser}
+                        accounts={accounts}
+                        checked={assignedMonitorIds.includes(monitor.id)}
+                        onToggle={toggleMonitorAssignment}
+                        t={t}
+                      />
+                    )) : allWebsiteMonitors.length === 0 ? (
+                      <p className={tw('assignment-empty')}>{t('Chưa có website nào để gán.')}</p>
+                    ) : (
+                      <p className={tw('assignment-empty')}>{t('Không tìm thấy kết quả phù hợp.')}</p>
+                    )
+                  ) : loadingLocalLogTargets ? (
+                    <p className={tw('assignment-empty')}>{t('Đang tải danh sách máy local...')}</p>
+                  ) : localLogTargetsError ? (
+                    <p className={tw('assignment-load-error')} role="alert">{t(localLogTargetsError)}</p>
+                  ) : filteredLocalLogTargets.length > 0 ? (
+                    filteredLocalLogTargets.map((target) => {
+                      const checked = target.kind === 'agent'
+                        ? (assignedLogAgentIds ?? []).includes(target.id)
+                        : assignedMonitorIds.includes(target.id);
+                      return (
+                        <LogAssignmentOption
+                          key={`${target.kind}:${target.id}`}
+                          target={target}
+                          assignmentUser={assignmentUser}
+                          accounts={accounts}
+                          checked={checked}
+                          onToggle={() => target.kind === 'agent'
+                            ? toggleLogAgentAssignment(target.id)
+                            : toggleMonitorAssignment(target.id)}
+                          t={t}
+                        />
+                      );
+                    })
+                  ) : localLogTargets.length === 0 ? (
+                    <p className={tw('assignment-empty')}>{t('Chưa có Agent Log hoặc máy local để gán.')}</p>
+                  ) : (
+                    <p className={tw('assignment-empty')}>
+                      {t('Không tìm thấy kết quả phù hợp.')}
+                    </p>
+                  )}
+                </div>
               </div>
               <div className={tw('assignment-actions')}>
                 <button type="button" className={tw('button button-secondary')} disabled={assignmentBusy} onClick={() => setAssignmentUser(null)}>{t('Hủy')}</button>
@@ -317,5 +450,84 @@ export default function UsersPage({
         </div>
       )}
     </section>
+  );
+}
+
+function AssignmentOption({
+  monitor,
+  assignmentUser,
+  accounts,
+  checked,
+  onToggle,
+  t,
+}: {
+  monitor: Monitor;
+  assignmentUser: Account;
+  accounts: Account[];
+  checked: boolean;
+  onToggle: (monitorId: string) => void;
+  t: (value: string) => string;
+}) {
+  const isLocalHost = monitor.targetType === 'LOCAL_HOST';
+  const detail = isLocalHost
+    ? monitor.ipAddress || monitor.hostname || monitor.agentId || t('Chưa có IP hoặc hostname')
+    : monitor.url || monitor.hostname || monitor.ipAddress || t('Chưa có URL');
+  const assignedToOther = monitor.ownerId && monitor.ownerId !== assignmentUser.id;
+  const assignedUsername = assignedToOther
+    ? accounts.find((account) => account.id === monitor.ownerId)?.username ?? t('User khác')
+    : '';
+
+  return (
+    <label className={tw('assignment-option')}>
+      <input type="checkbox" checked={checked} onChange={() => onToggle(monitor.id)} />
+      <span>
+        <strong>{monitor.name}</strong>
+        <small>{detail}{assignedUsername ? ` · ${t('Hiện gán cho')} ${assignedUsername}` : ''}</small>
+      </span>
+    </label>
+  );
+}
+
+function LogAssignmentOption({
+  target,
+  assignmentUser,
+  accounts,
+  checked,
+  onToggle,
+  t,
+}: {
+  target: LogAccessTarget;
+  assignmentUser: Account;
+  accounts: Account[];
+  checked: boolean;
+  onToggle: () => void;
+  t: (value: string) => string;
+}) {
+  const assignedToOther = target.ownerId && target.ownerId !== assignmentUser.id;
+  const assignedUsername = assignedToOther
+    ? accounts.find((account) => account.id === target.ownerId)?.username ?? t('User khác')
+    : '';
+  const location = target.ipAddress || target.hostname || t('Chưa có IP LAN');
+  const source = target.kind === 'agent' ? target.agentId : t('Máy giám sát');
+  const details = [
+    location,
+    source,
+    assignedUsername ? `${t('Hiện gán cho')} ${assignedUsername}` : '',
+    !target.allowed ? t('IP chưa thuộc MONITOR_LOCAL_IP_ALLOWLIST; không thể cấp quyền mới.') : '',
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <label className={tw('assignment-option')}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={!target.allowed && !checked}
+        onChange={onToggle}
+      />
+      <span>
+        <strong>{target.name}</strong>
+        <small>{details}</small>
+      </span>
+    </label>
   );
 }
